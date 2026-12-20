@@ -5,7 +5,10 @@ plugins {
 
 android {
     namespace = "org.littlep.proxy"
-    compileSdk = 35
+    // tor-android AAR metadata requires compileSdk 37 (all published versions).
+    // AGP 8.7 officially knows up to 35; the extra-warning suppress lives in
+    // gradle.properties (android.suppressUnsupportedCompileSdk=37).
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "org.littlep.proxy"
