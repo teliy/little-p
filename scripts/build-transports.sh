@@ -87,7 +87,12 @@ sf_abi() { # $1 = dir name, $2 = GOARCH, $3 = extra env, $4 = cgo on/off
         return 0
     fi
     echo "    -> $dir"
-    env CGO_ENABLED=$cgo GOOS=android GOARCH=$arch $extra \
+    local cc=""
+    case "$dir" in
+        armeabi-v7a) cc="$NDK_BIN/armv7a-linux-androideabi24-clang" ;;
+        x86_64)      cc="$NDK_BIN/x86_64-linux-android24-clang" ;;
+    esac
+    env CGO_ENABLED=$cgo GOOS=android GOARCH=$arch $extra ${cc:+CC="$cc"} \
         go build -trimpath -ldflags "$SF_LDFLAGS" \
         -o "$OUT_DIR/$dir/libsnowflake-client.so" \
         "${SNOWFLAKE_MODULE}/client" || {
