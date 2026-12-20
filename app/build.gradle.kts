@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -5,10 +7,7 @@ plugins {
 
 android {
     namespace = "org.littlep.proxy"
-    // tor-android AAR metadata requires compileSdk 37 (all published versions).
-    // AGP 8.7 officially knows up to 35; the extra-warning suppress lives in
-    // gradle.properties (android.suppressUnsupportedCompileSdk=37).
-    compileSdk = 37
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "org.littlep.proxy"
@@ -34,10 +33,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     lint {
         abortOnError = false
     }
@@ -51,11 +46,20 @@ android {
     }
 }
 
+kotlin {
+    compilerOptions {
+        // Kotlin 2.3 removed the old kotlinOptions DSL
+        jvmTarget.set(JvmTarget.JVM_17)
+    }
+}
+
 dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.core:core-ktx:1.13.1")
 
     // Ships the little-t tor daemon as libtor.so
-    // (ABIs: arm64-v8a, armeabi-v7a, x86_64; requires API 24+)
-    implementation("info.guardianproject:tor-android:0.4.9.18.1")
+    // (ABIs: arm64-v8a, armeabi-v7a, x86, x86_64; requires API 24+)
+    // 0.4.9.5 is the newest tor-android whose AAR metadata does not force
+    // compileSdk 37 (0.4.9.6+ declare minCompileSdk=37).
+    implementation("info.guardianproject:tor-android:0.4.9.5")
 }

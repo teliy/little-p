@@ -70,7 +70,7 @@ class TorControlClient(private val host: String, private val port: Int) {
                         if (line.startsWith("250 ") || line == "250 OK" || line.startsWith("5")) {
                             replies.addLast(current.toList())
                             current.clear()
-                            replies.notifyAll()
+                            (replies as Object).notifyAll()
                         }
                     }
                 }
@@ -79,7 +79,7 @@ class TorControlClient(private val host: String, private val port: Int) {
             // connection dropped
         } finally {
             closed = true
-            synchronized(replies) { replies.notifyAll() }
+            synchronized(replies) { (replies as Object).notifyAll() }
             onDisconnected?.invoke()
         }
     }
@@ -94,7 +94,7 @@ class TorControlClient(private val host: String, private val port: Int) {
             synchronized(replies) {
                 val deadline = System.currentTimeMillis() + 10_000
                 while (replies.isEmpty() && !closed && System.currentTimeMillis() < deadline) {
-                    replies.wait(500)
+                    (replies as Object).wait(500)
                 }
                 if (replies.isNotEmpty()) replies.removeFirst() else emptyList()
             }
@@ -125,7 +125,7 @@ class TorControlClient(private val host: String, private val port: Int) {
         if (closed) return
         closed = true
         closeQuiet()
-        synchronized(replies) { replies.notifyAll() }
+        synchronized(replies) { (replies as Object).notifyAll() }
     }
 
     private fun closeQuiet() {
