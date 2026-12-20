@@ -1,7 +1,8 @@
 # Little P
 
-**Little P** — маленький GUI-прокси для Android и Android TV: внутри настоя
-little-t tor (демон, без Tor Browser) со снежными мостами **Snowflake**.
+**Little P** — маленький GUI-прокси для Android и Android TV: внутри настоящий
+little-t tor (демон, без Tor Browser) с мостами **Snowflake**, **obfs4** и
+**meek_lite**.
 Приложение поднимает локальный SOCKS5-прокси **127.0.0.1:9050** — к нему
 подключайте любые приложения, которые умеют SOCKS5.
 
@@ -13,7 +14,7 @@ little-t tor (демон, без Tor Browser) со снежными мостам
   языку системы телефона (в приложении нет переключателя, он и не нужен)
 - Сборка: Kotlin, tor бинарно берётся из Maven-артефакта
   `info.guardianproject:tor-android` (то же ядро, что и в Orbot),
-  snowflake-client собирается из исходников снежинки на Go
+  pluggable-transport'ы (snowflake-client и obfs4proxy) собираются из исходников на Go
 
 ## Что показывает и умеет (как в статус-панели Tor)
 
@@ -26,10 +27,10 @@ little-t tor (демон, без Tor Browser) со снежными мостам
 | Количество мостов в работе | Секция «Мосты» |
 | **Порт для клиентов 127.0.0.1:9050** | Большая зелёная плашка «Подключение клиентов» |
 | Проверить соединение | Кнопка «Проверить соединение» (запрос через tor к ip-api.com) |
-| Обновить мосты | Кнопка «Обновить мосты» (запрашивает свежие снежинки с bridges.torproject.org и перезапускает tor) |
-| **Свои мосты** | Кнопка «Мои мосты»: ввод любых мостов вручную (по одному в строке; snowflake и vanilla; строки с bridges.torproject.org можно вставлять как есть). Сохранить/Очистить — tor перезапускается сразу |
+| Обновить мосты | Кнопка «Обновить мосты» (запрашивает свежие snowflake **и** obfs4 мосты с bridges.torproject.org и перезапускает tor) |
+| **Свои мосты** | Кнопка «Мои мосты»: ввод любых мостов вручную (по одному в строке; obfs4, snowflake, meek_lite и vanilla; строки с bridges.torproject.org или от ботов вставляйте ровно как получили — «(http://…)» и префикс «Bridge » обрабатываются автоматически). Сохранить/Очистить — tor перезапускается сразу |
 | **Проверка обновлений** | Кнопка «Обновления»: сверяет версию с релизом `latest` на GitHub, скачивает APK через DownloadManager и открывает установщик |
-| Остановить Tor | Кнопка «Остановить Tor» — работает в любой фазе, даже если подключение зависло (например, на `conn_done_pt`): SIGTERM/SIGKILL для tor **и** его дочерних процессов snowflake |
+| Остановить Tor | Кнопка «Остановить Tor» — работает в любой фазе, даже если подключение зависло (например, на `conn_done_pt`): SIGTERM/SIGKILL для tor **и** его дочерних процессов (snowflake, obfs4proxy) |
 | Язык интерфейса | Строка «Язык: …» — следует настройкам телефона; ниже — версия приложения |
 
 Состояние держит foreground-сервис с уведомлением в шторке
@@ -39,50 +40,47 @@ little-t tor (демон, без Tor Browser) со снежными мостам
 
 ```
 ┌─────────────────────── little-p (приложение) ───────────────────────┐
-│  MainActivity (статус, кнопки)                                      │
-│  TorProxyService (foreground, уведомление)                          │
-│  TorManager:                                                        │
-│    • exec libtor.so  -f torrc  --DataDirectory …                    │
-│    • ControlPort 127.0.0.1:9051, авторизация по cookie              │
-│    • GETINFO process/pid, traffic/read, traffic/written             │
-│    • события BOOTSTRAP / CIRCUIT_ESTABLISHED                        │
-│    • проверка выхода через SOCKS5 → http://ip-api.com               │
-│  torrc (генерируется в filesDir):                                   │
-│    SocksPort 9050                                                   │
-│    ClientTransportPlugin snowflake exec …/libsnowflake-client.so    │
-│    Bridge snowflake … (по умолчанию стандартная снежинка)           │
+│  MainActivity (статус, кнопки)                                                     │
+│  TorProxyService (foreground, уведомление)                                         │
+│  TorManager:                                                                       │
+│    • exec libtor.so  -f torrc  --DataDirectory …                                   │
+│    • ControlPort 127.0.0.1:9051, авторизация по cookie                             │
+│    • GETINFO process/pid, traffic/read, traffic/written                            │
+│    • события BOOTSTRAP / CIRCUIT_ESTABLISHED                                       │
+│    • проверка выхода через SOCKS5 → http://ip-api.com                              │
+│  torrc (генерируется в filesDir):                                                  │
+│    SocksPort 9050                                                                  │
+│    ClientTransportPlugin snowflake exec …/libsnowflake-client.so                   │
+│    ClientTransportPlugin obfs4    exec …/libobfs4proxy.so                          │
+│    ClientTransportPlugin meek_lite exec …/libobfs4proxy.so                         │
+│    Bridge … (по умолчанию — стандартная снежинка; свои — из bridges.txt)           │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
 - `libtor.so` (tor 0.4.9.x для arm64-v8a / armeabi-v7a / x86_64) приходит из
-  артефакта `info.guardianproject:tor-android:0.4.9.18.1`.
-- `libsnowflake-client.so` собирается скриптом
-  [`scripts/build-snowflake.sh`](scripts/build-snowflake.sh) из официального
-  репозитория snowflake (чистый Go, без NDK). Он же собирается автоматически в CI.
+  артефакта `info.guardianproject:tor-android:0.4.9.5`.
+- `libsnowflake-client.so` и `libobfs4proxy.so` (обслуживает obfs4 и meek_lite)
+  собираются скриптом [`scripts/build-transports.sh`](scripts/build-transports.sh)
+  через Go module proxy. В CI это делается автоматически для всех ABI.
 - Бинарники упаковываются в `jniLibs` и распаковываются на устройстве
-  (`useLegacyPackaging = true`) — tor и снежинка запускаются из
+  (`useLegacyPackaging = true`) — tor и транспорты запускаются из
   `nativeLibraryDir`, это разрешённый на Android способ запускать бинарники.
 
 ## Быстрый старт: готовый APK через GitHub Actions (1 минута)
 
-Workflow сборки лежит в репозитории как `ci/build-apk.yml` (GitHub запрещает
-заливать workflow-файлы токеном без скоупа `workflow`). Чтобы включить
-автосборку:
+Workflow сборки уже в репозитории: [`.github/workflows/build.yml`](.github/workflows/build.yml).
+CI запускается сам на каждый push в `main` (и на теги `v…`) и:
 
-1. На GitHub открой репозиторий → `.github/workflows/build.yml` → **Edit**
-   (если файла ещё нет — **Add file → Create new file** с таким путём).
-2. Содержимое — скопируй целиком из [`ci/build-apk.yml`](ci/build-apk.yml)
-   и закоммить.
-3. После каждого push в `main` CI:
-   - собирает снежинку и APK (debug **и** release);
-   - release подписан debug-ключом (см. `app/build.gradle.kts`), поэтому
-     **release-APK устанавливается как обычное приложение** и обновляет
-     debug-версию без удаления (подпись одинаковая);
+   - собирает транспорты (snowflake + obfs4proxy) и APK (debug **и** release);
+   - подписывает оба APK **стабильным ключом** из GitHub Secrets
+     `KS_BASE64` / `KS_PASS` (ключ сгенерирован один раз, см. ниже), поэтому
+     каждое обновление ставится поверх предыдущего без удаления;
    - кладёт артефакт `little-p-apk-<номер сборки>`;
-   - публикует pre-release **`latest`** со файлами
+   - публикует pre-release **`latest`** с файлами
      `little-p-1.1.<N>-release.apk`, `…-debug.apk` и `version.json`
      (именно оттуда приложение берёт обновления).
-4. Вкладка **Releases** → `latest` → скачивай APK и ставь на телефон/ТВ.
+
+Вкладка **Releases** → `latest` → скачивай APK и ставь на телефон/ТВ.
 
 Версия автоматизирована: `versionCode = 100 + <номер запуска Actions>`,
 `versionName = 1.1.<N>` — поэтому каждое обновление «свежее» предыдущего.
@@ -96,22 +94,26 @@ Workflow сборки лежит в репозитории как `ci/build-apk.
 - Скачивание — через системный DownloadManager (видно в шторке), после
   загрузки Android предлагает установку. Первый раз нужно разрешить
   установку из этого источника (Android сам откроет нужную настройку).
-- obfs4/meek мосты не поддерживаются — только snowflake и vanilla.
+- Поддерживаемые типы мостов: **obfs4**, **snowflake**, **meek_lite** и
+  vanilla (host:port [отпечаток]). Строки от ботов вставляй как есть —
+  приложение само уберёт «(http://…)» и лишний текст вокруг мостов.
 
 ## Сборка из исходников
 
-Нужно: Android Studio (AGP 8.7+) и Go 1.21+ для снежинки.
+Нужно: Android Studio (AGP 8.7+) и Go 1.21+.
 
 ```bash
 git clone https://github.com/teliy/little-p.git
 cd little-p
-bash scripts/build-snowflake.sh   # jniLibs/<abi>/libsnowflake-client.so
+bash scripts/build-transports.sh  # jniLibs/<abi>/libsnowflake-client.so + libobfs4proxy.so
 # дальше — открыть проект в Android Studio и нажать Run
 # либо: gradle assembleDebug
 ```
 
-Без снежинки сборка тоже пройдёт, но при запуске приложение покажет
-предупреждение, что `libsnowflake-client.so` не найден (мосты не заработают).
+Без транспортов сборка тоже пройдёт, но приложение предупредит, что нужного
+`.so` нет (соответствующие мосты не подключатся). Чтобы все сборки ставились
+поверх друг друга, подложи один и тот же keystore:
+`KS_FILE=/путь/little-p.keystore KS_PASS=<пароль> gradle assembleRelease`.
 
 ## Как подключать клиенты
 
@@ -140,9 +142,10 @@ curl --socks5-hostname 127.0.0.1:9050 https://check.torproject.org/api/ip
 ## Ограничения и заметки о безопасности
 
 - Root не нужен и не рекомендуется: tor никогда не запускается от root.
-- Весь трафик приложения идёт через снежинки; если Snowflake недоступен в
-  вашей сети, нажмите «Обновить мосты» (нужен хотя бы один доступ к
-  bridges.torproject.org, можно через VPN).
+- Весь трафик приложения идёт через мосты (snowflake/obfs4); если мосты
+  недоступны в вашей сети, нажмите «Обновить мосты» или введите свои
+  («Мои мосты»). Если bridges.torproject.org заблокирован, получи obfs4-мосты
+  у @GetBridgesBot в Telegram или по почте bridges@torproject.org.
 - `bridges.txt` и сгенерированный `torrc` лежат в приватной папке приложения.
 - Проверка выходного узла делает запрос к `ip-api.com` уже **через tor**.
 
@@ -159,8 +162,8 @@ little-p/
 │   ├── Updater.kt             # проверка обновлений + скачивание APK
 │   └── Format.kt              # «1.0 KB/s»
 ├── app/src/main/res/          # layout, строки en/ru/zh, иконки, TV-banner
-├── scripts/build-snowflake.sh # сборка libsnowflake-client.so (Go)
-└── ci/build-apk.yml           # workflow для GitHub Actions (скопируй в .github/workflows/)
+├── scripts/build-transports.sh # сборка libsnowflake-client.so + libobfs4proxy.so (Go)
+└── .github/workflows/build.yml # CI: транспорты + APK → релиз «latest»
 ```
 
 ## Лицензия

@@ -22,7 +22,29 @@ android {
         versionName = "1.1.$buildNum"
     }
 
+    // Stable signing key restored from GitHub Secrets (KS_FILE / KS_PASS, see
+    // .github/workflows/build.yml): every published build is signed with the
+    // SAME key, so each update installs over the previous one. Without the
+    // env vars (plain local builds) Gradle's auto-generated debug key is used.
+    signingConfigs {
+        create("littlep") {
+            val ksFile = System.getenv("KS_FILE")
+            val ksPass = System.getenv("KS_PASS")
+            if (!ksFile.isNullOrEmpty() && !ksPass.isNullOrEmpty()) {
+                storeFile = file(ksFile)
+                storePassword = ksPass
+                keyAlias = "little-p"
+                keyPassword = ksPass
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            if (signingConfigs.getByName("littlep").storeFile != null) {
+                signingConfig = signingConfigs.getByName("littlep")
+            }
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
@@ -30,10 +52,12 @@ android {
                 "proguard-rules.pro"
             )
             // Little P is self-distributed (GitHub Releases), not via Play Store:
-            // sign release with the debug key so the release APK actually
-            // installs on devices and can update the debug build in place
-            // (same applicationId + same signature).
-            signingConfig = signingConfigs.getByName("debug")
+            // sign release with the stable CI key (or the debug key in plain
+            // local builds) so the release APK actually installs on devices.
+            signingConfig = if (signingConfigs.getByName("littlep").storeFile != null)
+                signingConfigs.getByName("littlep")
+            else
+                signingConfigs.getByName("debug")
         }
     }
 

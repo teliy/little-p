@@ -39,7 +39,7 @@
     <string name="language">语言：%1$s</string>
     <string name="language_hint">界面语言跟随系统设置（中文 / Русский / English）</string>
 
-    <string name="warning_pt_missing">未找到 libsnowflake-client.so — Snowflake 网桥无法使用。请使用 scripts/build-snowflake.sh 编译（见 README），或直接下载 CI 构建的 APK。</string>
+    <string name="warning_pt_missing">APK 中缺少传输组件：%1$s — 此类网桥无法连接。请安装 CI 构建的 APK（“检查更新”按钮或 GitHub 发布页），或用 scripts/build-transports.sh 自行编译。</string>
     <string name="error_prefix">错误：%1$s</string>
 
     <string name="toast_check_ok">连接正常</string>
@@ -48,7 +48,7 @@
     <string name="toast_bridges_fail">无法获取新的网桥</string>
 
     <string name="bridges_manual_title">自定义网桥</string>
-    <string name="bridges_manual_hint">每行一个网桥。支持 snowflake 和普通（vanilla）网桥，格式为 主机:端口 [指纹] — 可直接粘贴 bridges.torproject.org 的行，带或不带 “Bridge ” 前缀均可。不支持 obfs4/meek。清空输入框可恢复内置默认网桥。</string>
+    <string name="bridges_manual_hint">每行一个网桥——可原样粘贴来自 bridges.torproject.org 或机器人的整行：「(http://…)」部分和「Bridge 」前缀会自动处理。支持：obfs4、snowflake、meek_lite 以及 主机:端口 [指纹] 形式的普通网桥。清空输入框可恢复内置默认网桥。</string>
     <string name="bridges_save">保存</string>
     <string name="bridges_clear">清空</string>
     <string name="toast_manual_saved">已保存 %1$d 个网桥 — 正在重启 Tor…</string>

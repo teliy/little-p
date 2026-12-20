@@ -39,7 +39,7 @@
     <string name="language">Language: %1$s</string>
     <string name="language_hint">The interface language follows your phone settings (English / Русский / 中文)</string>
 
-    <string name="warning_pt_missing">libsnowflake-client.so not found — Snowflake bridges will not work. Build it with scripts/build-snowflake.sh (see README) or grab the CI APK.</string>
+    <string name="warning_pt_missing">This APK does not bundle the transport: %1$s — bridges of this type will not connect. Install the CI-built APK (button “Check updates” or the release on GitHub) or build the transports with scripts/build-transports.sh.</string>
     <string name="error_prefix">Error: %1$s</string>
 
     <string name="toast_check_ok">Connection is working</string>
@@ -48,7 +48,7 @@
     <string name="toast_bridges_fail">Could not fetch new bridges</string>
 
     <string name="bridges_manual_title">Custom bridges</string>
-    <string name="bridges_manual_hint">One bridge per line. Supported: snowflake lines and vanilla bridges of the form host:port [fingerprint] — paste lines from bridges.torproject.org as-is, with or without the “Bridge ” prefix. obfs4/meek are not supported. Clear the field to return to the built-in default bridge.</string>
+    <string name="bridges_manual_hint">One bridge per line — paste the lines from bridges.torproject.org or a bot exactly as you got them: the “(http://…)” part and the “Bridge ” prefix are handled automatically. Supported: obfs4, snowflake, meek_lite and plain bridges of the form host:port [fingerprint]. Clear the field to return to the built-in default bridge.</string>
     <string name="bridges_save">Save</string>
     <string name="bridges_clear">Clear</string>
     <string name="toast_manual_saved">Saved %1$d bridges — restarting Tor…</string>

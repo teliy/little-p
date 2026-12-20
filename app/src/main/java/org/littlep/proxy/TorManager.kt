@@ -35,7 +35,8 @@ object TorManager {
         @Volatile var rxSpeed = 0L
         @Volatile var txSpeed = 0L
         @Volatile var bridgeCount = 0
-        @Volatile var snowflakeMissing = false
+        /** Transports used by the current bridges whose PT binary is not in this APK. */
+        @Volatile var ptMissing: List<String> = emptyList()
         @Volatile var checking = false
         @Volatile var error: String? = null
     }
@@ -48,6 +49,13 @@ object TorManager {
 
     // The standard, documented snowflake bridge line (Tor Browser default).
     const val DEFAULT_BRIDGE = "snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC88248199F08A2"
+
+    /** Pluggable-transport binaries shipped in the APK (packed into jniLibs, exec()d from nativeLibraryDir). */
+    private val TRANSPORT_BINARIES = mapOf(
+        "snowflake" to "libsnowflake-client.so",
+        "obfs4" to "libobfs4proxy.so",
+        "meek_lite" to "libobfs4proxy.so"
+    )
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newCachedThreadPool()
@@ -99,8 +107,6 @@ object TorManager {
         try {
             val nativeDir = context.applicationInfo.nativeLibraryDir
             val torBin = File(nativeDir, "libtor.so")
-            val ptBin = File(nativeDir, "libsnowflake-client.so")
-            state.snowflakeMissing = !ptBin.exists()
 
             if (!torBin.exists()) {
                 state.error = "libtor.so not found in $nativeDir"
@@ -108,8 +114,9 @@ object TorManager {
                 return
             }
 
+            computePtAvailability(context)
             val dataDir = File(context.filesDir, "tor_data").apply { mkdirs() }
-            val torrc = writeTorrc(context, ptBin.absolutePath)
+            val torrc = writeTorrc(context)
 
             val pb = ProcessBuilder(
                 listOf(
@@ -280,13 +287,13 @@ object TorManager {
 
     // ---------------------------------------------------------------- bridges
 
-    /** Fetches fresh snowflake bridge lines from bridges.torproject.org and restarts tor. */
+    /** Fetches fresh snowflake AND obfs4 bridge lines from bridges.torproject.org and restarts tor. */
     fun updateBridges(context: Context, callback: (Boolean, Int) -> Unit) {
         executor.execute {
             var ok = false
             var count = 0
             try {
-                val lines = fetchSnowflakeBridges()
+                val lines = fetchBridges()
                 if (lines.isNotEmpty()) {
                     saveBridges(context.applicationContext, lines)
                     count = lines.size
@@ -304,21 +311,39 @@ object TorManager {
 
     private val bridgeLineRegex = Regex("snowflake\\s+([0-9.]+:\\d+)\\s+([0-9A-Fa-f]{40})")
 
+    /** Full obfs4 line as served by bridges.torproject.org / bots: "obfs4 ip:port fingerprint cert=… [iat-mode=…]". */
+    private val obfs4LineRegex = Regex(
+        "obfs4\\s+(?:\\[[0-9A-Fa-f:]+]|[0-9.]+):\\d+\\s+[0-9A-Fa-f]{40}\\s+cert=\\S+(?:\\s+iat-mode=\\d+)?"
+    )
+
     /** Vanilla bridge: "1.2.3.4:443" or "1.2.3.4:443 FINGERPRINT" (IPv4 or "[IPv6]:port"). */
     private val vanillaRegex = Regex("^(\\[[0-9A-Fa-f:]+]|[0-9.]+):\\d+(\\s+[0-9A-Fa-f]{40})?$")
 
-    private fun fetchSnowflakeBridges(): List<String> {
-        val conn = URL("https://bridges.torproject.org/bridges?transport=snowflake")
+    private fun fetchBridges(): List<String> {
+        val out = ArrayList<String>()
+        try {
+            val text = fetchBridgesPage("snowflake")
+            bridgeLineRegex.findAll(text)
+                .map { "snowflake ${it.groupValues[1]} ${it.groupValues[2]}" }
+                .forEach { out += it }
+        } catch (e: Exception) { }
+        try {
+            val text = fetchBridgesPage("obfs4")
+            obfs4LineRegex.findAll(text)
+                .map { it.value }
+                .forEach { out += it }
+        } catch (e: Exception) { }
+        return out.distinct()
+    }
+
+    private fun fetchBridgesPage(transport: String): String {
+        val conn = URL("https://bridges.torproject.org/bridges?transport=$transport")
             .openConnection() as HttpsURLConnection
         conn.connectTimeout = 15_000
         conn.readTimeout = 15_000
         conn.setRequestProperty("User-Agent", "Mozilla/5.0 (little-p)")
         try {
-            val text = conn.inputStream.bufferedReader().readText()
-            return bridgeLineRegex.findAll(text)
-                .map { "snowflake ${it.groupValues[1]} ${it.groupValues[2]}" }
-                .distinct()
-                .toList()
+            return conn.inputStream.bufferedReader().readText()
         } finally {
             conn.disconnect()
         }
@@ -336,12 +361,19 @@ object TorManager {
         return if (f.exists()) f.readText().trim() else ""
     }
 
+    /** "(http://157.211.214.37:9697/)" annotations that some bridge bots add to the line. */
+    private val urlInParensRegex = Regex("\\(https?://[^)]*\\)")
+
+    /** Any host:port-ish token — used to tell bridge lines from the prose around them. */
+    private val anyHostPortRegex = Regex("(?:\\[[0-9A-Fa-f:]+]|[0-9]{1,3}(?:\\.[0-9]{1,3}){3}|[A-Za-z0-9.-]+):\\d+")
+
     /**
-     * Parses user-entered bridge lines.
-     * Returns (normalized bridge lines, number of unsupported lines).
-     * Supported: snowflake lines (the PT binary ships with the app) and vanilla
-     * "host:port [fingerprint]" lines. obfs4/meek/webtunnel are rejected because
-     * those client transports are not bundled.
+     * Parses user-entered / fetched bridge lines.
+     * Returns (normalized bridge lines, number of unsupported bridge lines).
+     * Supported: obfs4, snowflake, meek_lite lines (the PT binaries ship with
+     * the app) and vanilla "host:port [fingerprint]" lines. Prose around the
+     * bridge list is ignored silently; junk like "(http://ip:port/)" is
+     * stripped automatically.
      */
     fun parseBridgeLines(text: String): Pair<List<String>, Int> {
         val kept = ArrayList<String>()
@@ -350,14 +382,34 @@ object TorManager {
             var line = raw.trim()
             if (line.isEmpty() || line.startsWith("#")) continue
             if (line.startsWith("Bridge ", ignoreCase = true)) line = line.substring(7).trim()
+            line = line.replace(urlInParensRegex, " ").trim()
+            // bullets / dashes some bots put in front of every bridge
+            line = line.trimStart('-', '*', '\u2022').trim()
             if (line.isEmpty()) continue
             val first = line.substringBefore(' ').lowercase()
             val supported = when (first) {
-                "snowflake" -> true
-                "obfs4", "meek", "meek_lite", "webtunnel", "obfs2", "obfs3", "scramblesuit" -> false
+                "snowflake", "obfs4", "meek_lite" -> true
+                "obfs2", "obfs3", "scramblesuit", "webtunnel" -> false
                 else -> vanillaRegex.matches(line)
             }
-            if (supported) kept += line else skipped++
+            if (supported) {
+                // minimal shape validation so a garbage line can never produce an
+                // invalid "Bridge …" line that would abort tor's config parsing:
+                //   obfs4/meek_lite need "transport host:port …"
+                //   snowflake accepts a bare "snowflake" or args (url=/ice=…)
+                val rest = line.substringAfter(' ', "").trim()
+                val ok = when (first) {
+                    "snowflake" -> rest.isEmpty() ||
+                        anyHostPortRegex.containsMatchIn(rest) || rest.contains('=')
+                    else -> rest.isNotEmpty() &&
+                        rest.substringBefore(' ')
+                            .matches(Regex("(?:\\[[0-9A-Fa-f:]+]|[0-9.]+):\\d+"))
+                }
+                if (ok) kept += line else skipped++
+            } else if (anyHostPortRegex.containsMatchIn(line)) {
+                skipped++
+            }
+            // else: a sentence around the bridges ("If it doesn't work...") — ignore
         }
         return kept.distinct() to skipped
     }
@@ -378,7 +430,11 @@ object TorManager {
                 saveBridges(ctx, lines)
                 state.bridgeCount = lines.size
             }
-            if (running) relaunch(ctx)
+            if (running) {
+                relaunch(ctx)
+            } else {
+                computePtAvailability(ctx)
+            }
             mainHandler.post { callback(lines.size, skipped) }
         }
     }
@@ -394,7 +450,21 @@ object TorManager {
 
     // ---------------------------------------------------------------- torrc
 
-    private fun writeTorrc(context: Context, ptPath: String): File {
+    /** Marks transports used by the current bridges whose PT binary is missing from this APK. */
+    fun computePtAvailability(context: Context) {
+        val ctx = context.applicationContext
+        val nativeDir = ctx.applicationInfo.nativeLibraryDir
+        val used = loadBridges(ctx)
+            .map { it.substringBefore(' ').lowercase() }
+            .distinct()
+        state.ptMissing = used.mapNotNull { t ->
+            val bin = TRANSPORT_BINARIES[t] ?: return@mapNotNull null
+            if (File(nativeDir, bin).exists()) null else t
+        }
+    }
+
+    private fun writeTorrc(context: Context): File {
+        val nativeDir = context.applicationInfo.nativeLibraryDir
         val bridges = loadBridges(context)
         state.bridgeCount = bridges.size
         val sb = StringBuilder()
@@ -405,7 +475,11 @@ object TorManager {
         sb.append("SafeLogging 1\n")
         sb.append("Log notice stdout\n")
         sb.append("UseBridges 1\n")
-        sb.append("ClientTransportPlugin snowflake exec ").append(ptPath).append("\n")
+        for ((transport, bin) in TRANSPORT_BINARIES) {
+            sb.append("ClientTransportPlugin ").append(transport)
+                .append(" exec ").append(File(nativeDir, bin).absolutePath)
+                .append("\n")
+        }
         for (b in bridges) {
             sb.append("Bridge ").append(b).append("\n")
         }
@@ -504,7 +578,7 @@ object TorManager {
             } catch (e: Exception) {
                 return false
             }
-            if (!cmdline.contains("libtor") && !cmdline.contains("snowflake")) return false
+            if (!cmdline.contains("libtor") && !cmdline.contains("snowflake") && !cmdline.contains("obfs4")) return false
             return try {
                 File("/proc/$pid/status").bufferedReader().useLines { lines ->
                     lines.firstOrNull { it.startsWith("Uid:") }

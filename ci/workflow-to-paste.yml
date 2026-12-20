@@ -1,3 +1,11 @@
+# ══════════════════════════════════════════════════════════════════════════
+# РАБОЧИЙ ШАБЛОН CI — скопируй ВСЁ содержимое этого файла в
+#   .github/workflows/build.yml  (кнопка Edit на GitHub, один раз вручную).
+# GitHub не даёт токенам без скоупа workflow менять файлы в .github/workflows/,
+# поэтому этот шаг делается через веб-интерфейс. После коммита CI сам собирает
+# APK и публикует релиз «latest» (оттуда приложение берёт обновления).
+# ══════════════════════════════════════════════════════════════════════════
+
 name: Build APK
 
 on:
@@ -29,13 +37,31 @@ jobs:
           go-version: '1.26.10'
           cache: false
 
-      - name: Build snowflake-client (pluggable transport)
-        run: bash scripts/build-snowflake.sh
+      - name: Build pluggable transports (snowflake + obfs4)
+        run: bash scripts/build-transports.sh
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
+
+      # Restore the stable signing key from GitHub Secrets (KS_BASE64 / KS_PASS).
+      # Every published build is then signed with the SAME key, so updates from
+      # the in-app updater install over the previous build.
+      - name: Restore signing keystore
+        env:
+          KS_BASE64: ${{ secrets.KS_BASE64 }}
+          KS_PASS: ${{ secrets.KS_PASS }}
+        run: |
+          if [ -n "$KS_BASE64" ]; then
+            mkdir -p signing
+            echo "$KS_BASE64" | base64 -d > signing/little-p.keystore
+            echo "KS_FILE=$GITHUB_WORKSPACE/signing/little-p.keystore" >> "$GITHUB_ENV"
+            echo "KS_PASS=$KS_PASS" >> "$GITHUB_ENV"
+            echo "[+] Using the stable little-p signing key"
+          else
+            echo "[!] Secrets KS_BASE64/KS_PASS are not set — using the run-local debug key (updates between builds will NOT install)"
+          fi
 
       # versionCode = 100 + run number, versionName = 1.1.<run number>
       # (the in-app updater compares versionCode, so it must grow with every build)
@@ -85,7 +111,7 @@ jobs:
             gh release create latest \
               --prerelease \
               --title "Latest build" \
-              --notes "Auto-built from main. Install little-p-*-release.apk (debug and release are signed the same, so the release APK updates the app in place)."
+              --notes "Auto-built from main. Obfs4, Snowflake and meek_lite bridges are supported. Install little-p-*-release.apk (debug and release are signed with the same stable key, so updates install in place)."
           gh release upload latest dist/* --clobber
 
       - name: Publish tagged release (v…)

@@ -104,6 +104,7 @@ class MainActivity : AppCompatActivity() {
         btnStartStop = findViewById(R.id.btnStartStop)
 
         txtVersion.text = currentVersionLabel()
+        TorManager.computePtAvailability(this)
 
         // Stop must work from every phase (STOPPED does nothing, it is a no-op inside).
         btnStartStop.setOnClickListener {
@@ -347,8 +348,12 @@ class MainActivity : AppCompatActivity() {
         txtTx.text = getString(R.string.speed_tx, Format.bytesPerSec(st.txSpeed))
         txtBridges.text = getString(R.string.bridges_info, st.bridgeCount)
 
-        txtWarning.visibility =
-            if (st.snowflakeMissing && st.phase != TorManager.Phase.STOPPED) View.VISIBLE else View.GONE
+        if (st.ptMissing.isNotEmpty()) {
+            txtWarning.text = getString(R.string.warning_pt_missing, st.ptMissing.joinToString(", "))
+            txtWarning.visibility = View.VISIBLE
+        } else {
+            txtWarning.visibility = View.GONE
+        }
         txtError.visibility = if (st.error != null) View.VISIBLE else View.GONE
         if (st.error != null) {
             txtError.text = getString(R.string.error_prefix, st.error)
