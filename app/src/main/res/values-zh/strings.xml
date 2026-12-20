@@ -23,7 +23,7 @@
     <string name="speed_tx">发送：%1$s</string>
 
     <string name="section_bridges">网桥</string>
-    <string name="bridges_info">Snowflake 网桥：%1$d 个</string>
+    <string name="bridges_info">使用网桥：%1$d 个</string>
 
     <string name="section_port">客户端连接</string>
     <string name="port_value">127.0.0.1:9050</string>
@@ -31,6 +31,8 @@
 
     <string name="btn_check">检查连接</string>
     <string name="btn_bridges">更新网桥</string>
+    <string name="btn_bridges_manual">自定义网桥</string>
+    <string name="btn_update">检查更新</string>
     <string name="btn_stop">停止 Tor</string>
     <string name="btn_start">启动 Tor</string>
 
@@ -44,6 +46,25 @@
     <string name="toast_check_fail">连接检查失败</string>
     <string name="toast_bridges_ok">网桥已更新（%1$d 个）</string>
     <string name="toast_bridges_fail">无法获取新的网桥</string>
+
+    <string name="bridges_manual_title">自定义网桥</string>
+    <string name="bridges_manual_hint">每行一个网桥。支持 snowflake 和普通（vanilla）网桥，格式为 主机:端口 [指纹] — 可直接粘贴 bridges.torproject.org 的行，带或不带 “Bridge ” 前缀均可。不支持 obfs4/meek。清空输入框可恢复内置默认网桥。</string>
+    <string name="bridges_save">保存</string>
+    <string name="bridges_clear">清空</string>
+    <string name="toast_manual_saved">已保存 %1$d 个网桥 — 正在重启 Tor…</string>
+    <string name="toast_manual_default">已保存 — 将使用内置默认网桥</string>
+    <string name="toast_manual_skipped">（已跳过不支持的行：%1$d）</string>
+
+    <string name="update_checking">正在检查更新…</string>
+    <string name="update_none">已是最新版本</string>
+    <string name="update_available_title">有可用更新：%1$s</string>
+    <string name="update_available_msg">新版本 %1$s 可以安装。\n\n%2$s</string>
+    <string name="update_download">下载并安装</string>
+    <string name="update_downloading">下载中…完成后 Android 会提示安装 APK。</string>
+    <string name="update_failed">检查更新失败：%1$s</string>
+    <string name="update_need_permission">请先允许从此来源安装应用，然后再次点击“下载”。</string>
+    <string name="update_install_error">下载 APK 失败</string>
+    <string name="version_label">版本：%1$s (%2$d)</string>
 
     <string name="notif_channel">Tor 状态</string>
     <string name="notif_starting">正在启动 Tor…</string>

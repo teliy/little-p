@@ -14,8 +14,12 @@ android {
         // Android 9 (Pie) and newer, incl. Android TV
         minSdk = 28
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        // CI passes -PbuildNum=<github run number>; local builds default to 0.
+        // versionCode must grow with every published build so the in-app
+        // updater (which compares versionCode) works.
+        val buildNum = (project.findProperty("buildNum") as? String)?.toIntOrNull() ?: 0
+        versionCode = 100 + buildNum
+        versionName = "1.1.$buildNum"
     }
 
     buildTypes {
@@ -25,6 +29,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // Little P is self-distributed (GitHub Releases), not via Play Store:
+            // sign release with the debug key so the release APK actually
+            // installs on devices and can update the debug build in place
+            // (same applicationId + same signature).
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

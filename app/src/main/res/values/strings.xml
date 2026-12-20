@@ -23,7 +23,7 @@
     <string name="speed_tx">Sent: %1$s</string>
 
     <string name="section_bridges">BRIDGES</string>
-    <string name="bridges_info">Snowflake bridges: %1$d</string>
+    <string name="bridges_info">Bridges in use: %1$d</string>
 
     <string name="section_port">CLIENT CONNECTION</string>
     <string name="port_value">127.0.0.1:9050</string>
@@ -31,6 +31,8 @@
 
     <string name="btn_check">Check connection</string>
     <string name="btn_bridges">Update bridges</string>
+    <string name="btn_bridges_manual">My bridges</string>
+    <string name="btn_update">Check updates</string>
     <string name="btn_stop">Stop Tor</string>
     <string name="btn_start">Start Tor</string>
 
@@ -44,6 +46,25 @@
     <string name="toast_check_fail">Connection check failed</string>
     <string name="toast_bridges_ok">Bridges updated (%1$d)</string>
     <string name="toast_bridges_fail">Could not fetch new bridges</string>
+
+    <string name="bridges_manual_title">Custom bridges</string>
+    <string name="bridges_manual_hint">One bridge per line. Supported: snowflake lines and vanilla bridges of the form host:port [fingerprint] — paste lines from bridges.torproject.org as-is, with or without the “Bridge ” prefix. obfs4/meek are not supported. Clear the field to return to the built-in default bridge.</string>
+    <string name="bridges_save">Save</string>
+    <string name="bridges_clear">Clear</string>
+    <string name="toast_manual_saved">Saved %1$d bridges — restarting Tor…</string>
+    <string name="toast_manual_default">Saved — the built-in default bridge will be used</string>
+    <string name="toast_manual_skipped">(skipped unsupported lines: %1$d)</string>
+
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_none">You already have the latest version</string>
+    <string name="update_available_title">Update available: %1$s</string>
+    <string name="update_available_msg">New version %1$s is ready to install.\n\n%2$s</string>
+    <string name="update_download">Download and install</string>
+    <string name="update_downloading">Downloading… Android will offer to install the APK when it finishes.</string>
+    <string name="update_failed">Update check failed: %1$s</string>
+    <string name="update_need_permission">Allow installing apps from this source first, then tap Download again.</string>
+    <string name="update_install_error">Download failed</string>
+    <string name="version_label">Version: %1$s (%2$d)</string>
 
     <string name="notif_channel">Tor status</string>
     <string name="notif_starting">Starting Tor…</string>

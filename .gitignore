@@ -10,3 +10,4 @@ captures/
 .cxx/
 # snowflake-client binaries are built by scripts/build-snowflake.sh / CI
 app/src/main/jniLibs/
+.kotlin/

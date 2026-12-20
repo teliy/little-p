@@ -51,12 +51,21 @@ object TorManager {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newCachedThreadPool()
+
+    /** Serializes start/stop/restart so they can never interleave. */
+    private val lifecycleLock = Object()
+
     private var process: Process? = null
     private var control: TorControlClient? = null
     private var statsExecutor: ScheduledExecutorService? = null
 
     @Volatile private var running = false
     @Volatile private var stopping = false
+    /** Abort flag for the start sequence (checked between every step). */
+    @Volatile private var stopRequested = false
+    /** Bumped on every stop(); lets relaunch() notice that the user intervened. */
+    @Volatile private var generation = 0
+
     @Volatile private var lastRx = 0L
     @Volatile private var lastTx = 0L
 
@@ -65,12 +74,15 @@ object TorManager {
     // ---------------------------------------------------------------- start
 
     fun start(context: Context) {
-        if (running) return
-        running = true
-        stopping = false
-        resetState()
-        state.phase = Phase.STARTING
-        state.error = null
+        synchronized(lifecycleLock) {
+            if (running) return
+            running = true
+            stopping = false
+            stopRequested = false
+            resetState()
+            state.phase = Phase.STARTING
+            state.error = null
+        }
         executor.execute { runTor(context.applicationContext) }
     }
 
@@ -109,8 +121,14 @@ object TorManager {
                 .redirectErrorStream(true)
                 .directory(context.filesDir)
 
-            val proc = pb.start()
-            process = proc
+            val proc: Process? = synchronized(lifecycleLock) {
+                // the user pressed Stop while we were preparing — do not spawn
+                if (stopRequested) null else pb.start().also { process = it }
+            }
+            if (proc == null || stopRequested) {
+                stopInternal(markStopped = true)
+                return
+            }
 
             Thread({
                 try {
@@ -135,11 +153,16 @@ object TorManager {
     private fun connectControl(dataDir: File) {
         val cookie = File(dataDir, "control_auth_cookie")
         // tor may need a while to open the control listener (snowflake can be slow)
-        repeat(120) {
-            if (stopping || !running) return
+        var attempt = 0
+        while (attempt < 120 && !stopRequested) {
+            attempt++
             if (cookie.exists()) {
                 val c = TorControlClient(CONTROL_HOST, CONTROL_PORT)
                 if (c.connect(cookie)) {
+                    if (stopRequested) {
+                        try { c.close() } catch (e: Exception) { }
+                        return
+                    }
                     control = c
                     c.eventListener = { handleControlEvent(it) }
                     c.onDisconnected = {
@@ -164,6 +187,7 @@ object TorManager {
                 return
             }
         }
+        if (stopRequested) return
         state.error = "Control port not reachable"
         stopInternal(markStopped = true)
     }
@@ -272,15 +296,16 @@ object TorManager {
                 // keep ok=false
             }
             if (ok && running) {
-                stopInternal(markStopped = false)
-                try { Thread.sleep(1200) } catch (e: InterruptedException) { }
-                start(context.applicationContext)
+                relaunch(context.applicationContext)
             }
             mainHandler.post { callback(ok, count) }
         }
     }
 
     private val bridgeLineRegex = Regex("snowflake\\s+([0-9.]+:\\d+)\\s+([0-9A-Fa-f]{40})")
+
+    /** Vanilla bridge: "1.2.3.4:443" or "1.2.3.4:443 FINGERPRINT" (IPv4 or "[IPv6]:port"). */
+    private val vanillaRegex = Regex("^(\\[[0-9A-Fa-f:]+]|[0-9.]+):\\d+(\\s+[0-9A-Fa-f]{40})?$")
 
     private fun fetchSnowflakeBridges(): List<String> {
         val conn = URL("https://bridges.torproject.org/bridges?transport=snowflake")
@@ -305,15 +330,64 @@ object TorManager {
         bridgesFile(context).writeText(lines.joinToString("\n"))
     }
 
+    /** Raw text of the custom bridges file (used to prefill the manual-entry dialog). */
+    fun manualBridgesText(context: Context): String {
+        val f = bridgesFile(context)
+        return if (f.exists()) f.readText().trim() else ""
+    }
+
+    /**
+     * Parses user-entered bridge lines.
+     * Returns (normalized bridge lines, number of unsupported lines).
+     * Supported: snowflake lines (the PT binary ships with the app) and vanilla
+     * "host:port [fingerprint]" lines. obfs4/meek/webtunnel are rejected because
+     * those client transports are not bundled.
+     */
+    fun parseBridgeLines(text: String): Pair<List<String>, Int> {
+        val kept = ArrayList<String>()
+        var skipped = 0
+        for (raw in text.lines()) {
+            var line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#")) continue
+            if (line.startsWith("Bridge ", ignoreCase = true)) line = line.substring(7).trim()
+            if (line.isEmpty()) continue
+            val first = line.substringBefore(' ').lowercase()
+            val supported = when (first) {
+                "snowflake" -> true
+                "obfs4", "meek", "meek_lite", "webtunnel", "obfs2", "obfs3", "scramblesuit" -> false
+                else -> vanillaRegex.matches(line)
+            }
+            if (supported) kept += line else skipped++
+        }
+        return kept.distinct() to skipped
+    }
+
+    /**
+     * Saves user-entered bridge lines. Empty text clears the custom list —
+     * the built-in default snowflake bridge is used again. Restarts tor if active.
+     * Callback (runs on the main thread): (accepted lines, skipped lines).
+     */
+    fun setManualBridges(context: Context, text: String, callback: (Int, Int) -> Unit) {
+        executor.execute {
+            val ctx = context.applicationContext
+            val (lines, skipped) = parseBridgeLines(text)
+            if (lines.isEmpty()) {
+                bridgesFile(ctx).delete()
+                state.bridgeCount = 1 // the built-in default bridge
+            } else {
+                saveBridges(ctx, lines)
+                state.bridgeCount = lines.size
+            }
+            if (running) relaunch(ctx)
+            mainHandler.post { callback(lines.size, skipped) }
+        }
+    }
+
     private fun loadBridges(context: Context): List<String> {
         val f = bridgesFile(context)
         if (f.exists()) {
-            val text = f.readText()
-            val found = bridgeLineRegex.findAll(text)
-                .map { "snowflake ${it.groupValues[1]} ${it.groupValues[2]}" }
-                .distinct()
-                .toList()
-            if (found.isNotEmpty()) return found
+            val (lines, _) = parseBridgeLines(f.readText())
+            if (lines.isNotEmpty()) return lines
         }
         return listOf(DEFAULT_BRIDGE)
     }
@@ -340,35 +414,71 @@ object TorManager {
         return f
     }
 
+    // ---------------------------------------------------------------- restart
+
+    /** stop → start with a fresh torrc (used after the bridge list changes). */
+    private fun relaunch(context: Context) {
+        executor.execute {
+            val gen = generation
+            stopInternal(markStopped = false)
+            state.phase = Phase.STOPPING
+            try { Thread.sleep(800) } catch (e: InterruptedException) { }
+            if (gen != generation || stopRequested) {
+                // the user pressed Stop while we were restarting — honour it
+                stopInternal(markStopped = true)
+                return@execute
+            }
+            synchronized(lifecycleLock) {
+                running = false
+                stopping = false
+                stopRequested = false
+                resetState()
+                state.phase = Phase.STARTING
+                state.error = null
+            }
+            runTor(context)
+        }
+    }
+
     // ---------------------------------------------------------------- stop
 
+    /**
+     * Stops everything in ANY phase (STARTING included, e.g. stuck at "conn_done_pt"):
+     * sends SIGNAL SHUTDOWN when the control port is already up, then SIGTERM/SIGKILL
+     * to the tor process and to any leftover snowflake child processes, so the app
+     * never stays half-started.
+     */
     fun stop() {
-        if (!running) {
-            state.phase = Phase.STOPPED
-            return
-        }
-        state.phase = Phase.STOPPING
+        generation++
+        stopRequested = true
         stopping = true
+        state.phase = Phase.STOPPING
         executor.execute { stopInternal(markStopped = true) }
     }
 
     private fun stopInternal(markStopped: Boolean, reason: String? = null) {
-        try { control?.signal("SHUTDOWN") } catch (e: Exception) { }
-        try { control?.close() } catch (e: Exception) { }
-        control = null
-        stopStats()
+        synchronized(lifecycleLock) {
+            try { control?.signal("SHUTDOWN") } catch (e: Exception) { }
+            try { control?.close() } catch (e: Exception) { }
+            control = null
+            stopStats()
 
-        val proc = process
-        if (proc != null) {
-            try {
-                if (!proc.waitFor(4, TimeUnit.SECONDS)) {
-                    proc.destroyForcibly()
-                    proc.waitFor(2, TimeUnit.SECONDS)
-                }
-            } catch (e: Exception) { }
+            val proc = process
+            if (proc != null) {
+                try {
+                    proc.destroy() // SIGTERM — tor shuts down gracefully
+                    if (!proc.waitFor(3, TimeUnit.SECONDS)) {
+                        proc.destroyForcibly()
+                        proc.waitFor(2, TimeUnit.SECONDS)
+                    }
+                } catch (e: Exception) { }
+            }
+            process = null
+
+            // tor spawns snowflake-client as a child; killing tor does not kill
+            // the child, so sweep /proc for leftovers of our uid.
+            killLeftoverProcesses()
         }
-        process = null
-
         if (reason != null) state.error = reason
         if (markStopped) {
             stopping = false
@@ -377,6 +487,48 @@ object TorManager {
             state.pid = null
             state.rxSpeed = 0
             state.txSpeed = 0
+            state.bootstrapPercent = 0
+            state.bootstrapSummary = null
+        }
+    }
+
+    /** SIGTERM (then SIGKILL for survivors) to every tor/snowflake process of our uid. */
+    private fun killLeftoverProcesses() {
+        val myUid = android.os.Process.myUid()
+        val myPid = android.os.Process.myPid()
+
+        fun matches(pid: Int): Boolean {
+            if (pid <= 0 || pid == myPid) return false
+            val cmdline = try {
+                File("/proc/$pid/cmdline").readText().substringBefore('\u0000')
+            } catch (e: Exception) {
+                return false
+            }
+            if (!cmdline.contains("libtor") && !cmdline.contains("snowflake")) return false
+            return try {
+                File("/proc/$pid/status").bufferedReader().useLines { lines ->
+                    lines.firstOrNull { it.startsWith("Uid:") }
+                        ?.trim()?.split(Regex("\\s+"))?.getOrNull(1)?.toIntOrNull() == myUid
+                }
+            } catch (e: Exception) {
+                false
+            }
+        }
+
+        val victims = ArrayList<Int>()
+        val pids = File("/proc").list()?.mapNotNull { it.toIntOrNull() } ?: emptyList()
+        for (pid in pids) {
+            if (matches(pid)) victims += pid
+        }
+        if (victims.isEmpty()) return
+        for (pid in victims) android.os.Process.killProcess(pid)
+        // survivors get SIGKILL after a short grace period
+        val deadline = System.currentTimeMillis() + 1500
+        while (System.currentTimeMillis() < deadline) {
+            val alive = victims.filter { matches(it) }
+            if (alive.isEmpty()) return
+            try { Thread.sleep(200) } catch (e: InterruptedException) { break }
+            for (pid in alive) android.os.Process.sendSignal(pid, 9)
         }
     }
 }

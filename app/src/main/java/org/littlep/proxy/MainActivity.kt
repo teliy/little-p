@@ -1,17 +1,28 @@
 package org.littlep.proxy
 
 import android.Manifest
+import android.app.DownloadManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
+import android.text.InputType
+import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import java.util.Locale
@@ -19,8 +30,10 @@ import java.util.Locale
 /**
  * Status screen (phone + Android TV, D-pad friendly):
  * tor state/PID, bootstrap progress, exit IP/country/ISP, RX/TX speed,
- * snowflake bridge count, the SOCKS5 port clients must connect to,
- * and the three actions: check connection / update bridges / stop tor.
+ * bridge count, the SOCKS5 port clients must connect to,
+ * and the actions: check connection / update bridges / manual bridges /
+ * check updates / start & stop tor (stop works in any phase, even when
+ * bootstrap is stuck).
  */
 class MainActivity : AppCompatActivity() {
 
@@ -37,8 +50,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var txtBridges: TextView
     private lateinit var txtPort: TextView
     private lateinit var txtLanguage: TextView
+    private lateinit var txtVersion: TextView
     private lateinit var btnCheck: Button
     private lateinit var btnBridges: Button
+    private lateinit var btnBridgesManual: Button
+    private lateinit var btnUpdate: Button
     private lateinit var btnStartStop: Button
 
     private val handler = Handler(Looper.getMainLooper())
@@ -47,6 +63,19 @@ class MainActivity : AppCompatActivity() {
         override fun run() {
             render()
             handler.postDelayed(this, 500)
+        }
+    }
+
+    private val downloadReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1)
+            if (id > 0 && id == Updater.pendingDownloadId) {
+                if (Updater.isDownloadOk(this@MainActivity, id)) {
+                    Updater.promptInstall(this@MainActivity)
+                } else {
+                    Toast.makeText(this@MainActivity, R.string.update_install_error, Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 
@@ -67,10 +96,16 @@ class MainActivity : AppCompatActivity() {
         txtBridges = findViewById(R.id.txtBridges)
         txtPort = findViewById(R.id.txtPort)
         txtLanguage = findViewById(R.id.txtLanguage)
+        txtVersion = findViewById(R.id.txtVersion)
         btnCheck = findViewById(R.id.btnCheck)
         btnBridges = findViewById(R.id.btnBridges)
+        btnBridgesManual = findViewById(R.id.btnBridgesManual)
+        btnUpdate = findViewById(R.id.btnUpdate)
         btnStartStop = findViewById(R.id.btnStartStop)
 
+        txtVersion.text = currentVersionLabel()
+
+        // Stop must work from every phase (STOPPED does nothing, it is a no-op inside).
         btnStartStop.setOnClickListener {
             if (TorManager.state.phase == TorManager.Phase.STOPPED) startTor() else stopTor()
         }
@@ -101,18 +136,32 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        btnBridgesManual.setOnClickListener { showManualBridgesDialog() }
+
+        btnUpdate.setOnClickListener { checkForUpdates(manual = true) }
+
         requestNotificationPermissionIfNeeded()
+
+        // silent update check on every launch; the dialog appears only when
+        // a newer build is actually available
+        checkForUpdates(manual = false)
     }
 
     override fun onStart() {
         super.onStart()
         render()
         handler.postDelayed(pollRunnable, 500)
+        ContextCompat.registerReceiver(
+            this, downloadReceiver,
+            IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+            ContextCompat.RECEIVER_EXPORTED
+        )
     }
 
     override fun onStop() {
         super.onStop()
         handler.removeCallbacks(pollRunnable)
+        try { unregisterReceiver(downloadReceiver) } catch (e: Exception) { }
     }
 
     private fun startTor() {
@@ -127,6 +176,121 @@ class MainActivity : AppCompatActivity() {
         startService(i)
     }
 
+    // ---------------------------------------------------------------- bridges dialog
+
+    private fun showManualBridgesDialog() {
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val input = EditText(this).apply {
+            gravity = Gravity.TOP
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            minLines = 4
+            setText(TorManager.manualBridgesText(applicationContext))
+            setSelection(text.length)
+        }
+        val container = FrameLayout(this).apply {
+            setPadding(pad, pad / 2, pad, 0)
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.bridges_manual_title)
+            .setMessage(R.string.bridges_manual_hint)
+            .setView(container)
+            .setPositiveButton(R.string.bridges_save) { _, _ ->
+                TorManager.setManualBridges(applicationContext, input.text.toString()) { count, skipped ->
+                    val base = if (count == 0) getString(R.string.toast_manual_default)
+                    else getString(R.string.toast_manual_saved, count)
+                    val full = if (skipped > 0) base + " " + getString(R.string.toast_manual_skipped, skipped)
+                    else base
+                    Toast.makeText(this, full, Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNeutralButton(R.string.bridges_clear) { _, _ ->
+                TorManager.setManualBridges(applicationContext, "") { _, _ ->
+                    Toast.makeText(this, R.string.toast_manual_default, Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    // ---------------------------------------------------------------- updates
+
+    private fun currentVersionLabel(): String = getString(
+        R.string.version_label,
+        Updater.installedVersionName(this),
+        Updater.installedVersionCode(this)
+    )
+
+    private fun checkForUpdates(manual: Boolean) {
+        btnUpdate.isEnabled = false
+        txtVersion.text = getString(R.string.update_checking)
+        Updater.check(applicationContext) { result ->
+            btnUpdate.isEnabled = true
+            when (result) {
+                is Updater.Result.UpToDate -> {
+                    txtVersion.text = currentVersionLabel()
+                    if (manual) {
+                        Toast.makeText(this, R.string.update_none, Toast.LENGTH_SHORT).show()
+                    }
+                }
+                is Updater.Result.UpdateAvailable -> {
+                    txtVersion.text = currentVersionLabel()
+                    showUpdateDialog(result.info)
+                }
+                is Updater.Result.Error -> {
+                    txtVersion.text = currentVersionLabel()
+                    if (manual) {
+                        Toast.makeText(
+                            this,
+                            getString(R.string.update_failed, result.message),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showUpdateDialog(info: Updater.Info) {
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.update_available_title, info.versionName))
+            .setMessage(getString(R.string.update_available_msg, info.versionName, info.notes ?: ""))
+            .setPositiveButton(R.string.update_download) { _, _ -> downloadUpdate(info) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun downloadUpdate(info: Updater.Info) {
+        if (!packageManager.canRequestPackageInstalls()) {
+            Toast.makeText(this, R.string.update_need_permission, Toast.LENGTH_LONG).show()
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            } catch (e: Exception) {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            }
+            return
+        }
+        if (Updater.download(applicationContext, info)) {
+            Toast.makeText(this, R.string.update_downloading, Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, R.string.update_install_error, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // ---------------------------------------------------------------- render
+
     private fun render() {
         val st = TorManager.state
 
@@ -140,7 +304,10 @@ class MainActivity : AppCompatActivity() {
             TorManager.Phase.STARTING -> {
                 txtStatus.text = getString(R.string.status_starting)
                 txtStatus.setTextColor(ContextCompat.getColor(this, R.color.yellow))
-                btnStartStop.isEnabled = false
+                // the button stays active: if bootstrap hangs (e.g. "conn_done_pt")
+                // the user must be able to stop right away
+                btnStartStop.text = getString(R.string.btn_stop)
+                btnStartStop.isEnabled = true
             }
             TorManager.Phase.RUNNING -> {
                 txtStatus.text = getString(R.string.status_running, st.pid?.toString() ?: "—")
@@ -151,7 +318,8 @@ class MainActivity : AppCompatActivity() {
             TorManager.Phase.STOPPING -> {
                 txtStatus.text = getString(R.string.status_stopping)
                 txtStatus.setTextColor(ContextCompat.getColor(this, R.color.yellow))
-                btnStartStop.isEnabled = false
+                btnStartStop.text = getString(R.string.btn_stop)
+                btnStartStop.isEnabled = true
             }
         }
 

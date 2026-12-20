@@ -210,6 +210,31 @@
                 android:textColor="@color/text_primary" />
         </LinearLayout>
 
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnBridgesManual"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:text="@string/btn_bridges_manual"
+                android:textColor="@color/text_primary" />
+
+            <Button
+                android:id="@+id/btnUpdate"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="@string/btn_update"
+                android:textColor="@color/text_primary" />
+        </LinearLayout>
+
         <Button
             android:id="@+id/btnStartStop"
             android:layout_width="match_parent"
@@ -232,6 +257,14 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
             android:text="@string/language_hint"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/txtVersion"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
     </LinearLayout>

@@ -23,7 +23,7 @@
     <string name="speed_tx">Отправка: %1$s</string>
 
     <string name="section_bridges">МОСТЫ</string>
-    <string name="bridges_info">Мостов snowflake: %1$d</string>
+    <string name="bridges_info">Используется мостов: %1$d</string>
 
     <string name="section_port">ПОДКЛЮЧЕНИЕ КЛИЕНТОВ</string>
     <string name="port_value">127.0.0.1:9050</string>
@@ -31,6 +31,8 @@
 
     <string name="btn_check">Проверить соединение</string>
     <string name="btn_bridges">Обновить мосты</string>
+    <string name="btn_bridges_manual">Мои мосты</string>
+    <string name="btn_update">Обновления</string>
     <string name="btn_stop">Остановить Tor</string>
     <string name="btn_start">Запустить Tor</string>
 
@@ -44,6 +46,25 @@
     <string name="toast_check_fail">Проверка соединения не удалась</string>
     <string name="toast_bridges_ok">Мосты обновлены (%1$d)</string>
     <string name="toast_bridges_fail">Не удалось получить новые мосты</string>
+
+    <string name="bridges_manual_title">Свои мосты</string>
+    <string name="bridges_manual_hint">Один мост в строке. Поддерживаются snowflake и обычные (vanilla) мосты вида хост:порт [отпечаток] — вставляйте строки с bridges.torproject.org как есть, с префиксом «Bridge » или без него. obfs4/meek не поддерживаются. Очистите поле, чтобы вернуться к стандартному мосту.</string>
+    <string name="bridges_save">Сохранить</string>
+    <string name="bridges_clear">Очистить</string>
+    <string name="toast_manual_saved">Сохранено мостов: %1$d — перезапускаю Tor…</string>
+    <string name="toast_manual_default">Сохранено — будет использован стандартный мост</string>
+    <string name="toast_manual_skipped">(пропущено неподдерживаемых строк: %1$d)</string>
+
+    <string name="update_checking">Проверка обновлений…</string>
+    <string name="update_none">У вас последняя версия</string>
+    <string name="update_available_title">Доступно обновление: %1$s</string>
+    <string name="update_available_msg">Новая версия %1$s готова к установке.\n\n%2$s</string>
+    <string name="update_download">Скачать и установить</string>
+    <string name="update_downloading">Загрузка… когда файл скачается, Android предложит установить APK.</string>
+    <string name="update_failed">Не удалось проверить обновления: %1$s</string>
+    <string name="update_need_permission">Сначала разрешите установку из этого источника и нажмите «Скачать» ещё раз.</string>
+    <string name="update_install_error">Не удалось скачать APK</string>
+    <string name="version_label">Версия: %1$s (%2$d)</string>
 
     <string name="notif_channel">Статус Tor</string>
     <string name="notif_starting">Запуск Tor…</string>

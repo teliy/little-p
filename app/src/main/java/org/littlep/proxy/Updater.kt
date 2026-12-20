@@ -1,0 +1,195 @@
+package org.littlep.proxy
+
+import android.app.DownloadManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import androidx.core.content.FileProvider
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+
+/**
+ * Self-updater: asks GitHub Releases (repo [REPO]) for the latest build,
+ * compares versionCode with the installed one, downloads the APK through
+ * DownloadManager and hands the file to the Android package installer.
+ *
+ * CI publishes the assets for every build of `main` (a pre-release tagged
+ * "latest"): version.json {"versionCode":…, "versionName":…, "apk":…} plus
+ * little-p-&lt;version&gt;-release.apk / little-p-&lt;version&gt;-debug.apk.
+ */
+object Updater {
+
+    const val REPO = "teliy/little-p"
+
+    class Info(
+        val versionCode: Long,
+        val versionName: String,
+        val apkUrl: String,
+        val apkName: String,
+        val notes: String?
+    )
+
+    sealed class Result {
+        object UpToDate : Result()
+        data class UpdateAvailable(val info: Info) : Result()
+        data class Error(val message: String) : Result()
+    }
+
+    @Volatile var pendingDownloadId: Long = -1L
+        private set
+    @Volatile var pendingFile: File? = null
+        private set
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val executor = Executors.newSingleThreadExecutor()
+
+    fun installedVersionCode(context: Context): Long = try {
+        context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
+    } catch (e: Exception) {
+        0L
+    }
+
+    fun installedVersionName(context: Context): String = try {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
+    } catch (e: Exception) {
+        "?"
+    }
+
+    /** Checks GitHub Releases; the callback runs on the main thread. */
+    fun check(context: Context, callback: (Result) -> Unit) {
+        val installedCode = installedVersionCode(context.applicationContext)
+        executor.execute {
+            val result: Result = try {
+                val release = JSONObject(httpGet("https://api.github.com/repos/$REPO/releases/latest"))
+                val assets = release.getJSONArray("assets")
+
+                var meta: JSONObject? = null
+                var apkUrl: String? = null
+                var apkName: String? = null
+                for (i in 0 until assets.length()) {
+                    val a = assets.getJSONObject(i)
+                    val name = a.optString("name")
+                    when {
+                        name == "version.json" ->
+                            try { meta = JSONObject(httpGet(a.getString("browser_download_url"))) }
+                            catch (e: Exception) { }
+                        name.endsWith(".apk") ->
+                            if (apkUrl == null || name.contains("release")) {
+                                apkUrl = a.getString("browser_download_url")
+                                apkName = name
+                            }
+                    }
+                }
+
+                val code = meta?.optLong("versionCode", -1L) ?: -1L
+                val wanted = meta?.optString("apk")?.takeIf { it.isNotEmpty() }
+                if (wanted != null) {
+                    for (i in 0 until assets.length()) {
+                        val a = assets.getJSONObject(i)
+                        if (a.optString("name") == wanted) {
+                            apkUrl = a.getString("browser_download_url")
+                            apkName = wanted
+                        }
+                    }
+                }
+
+                val versionName = meta?.optString("versionName")?.takeIf { it.isNotEmpty() }
+                    ?: apkName?.removePrefix("little-p-")
+                        ?.removeSuffix("-release.apk")?.removeSuffix("-debug.apk")
+                    ?: "?"
+
+                when {
+                    code <= 0L || apkUrl == null ->
+                        Result.Error("release assets missing")
+                    code <= installedCode ->
+                        Result.UpToDate
+                    else ->
+                        Result.UpdateAvailable(
+                            Info(code, versionName, apkUrl, apkName ?: "little-p.apk",
+                                release.optString("body").takeIf { it.isNotBlank() })
+                        )
+                }
+            } catch (e: Exception) {
+                Result.Error(e.message ?: e.javaClass.simpleName)
+            }
+            mainHandler.post { callback(result) }
+        }
+    }
+
+    /** Starts the download in DownloadManager. Returns false if it could not start. */
+    fun download(context: Context, info: Info): Boolean {
+        return try {
+            val ctx = context.applicationContext
+            val file = File(File(ctx.getExternalFilesDir(null), "update"), info.apkName)
+            file.delete() // DownloadManager refuses an existing destination
+            val dm = ctx.getSystemService(DownloadManager::class.java)
+            val request = DownloadManager.Request(Uri.parse(info.apkUrl))
+                .setTitle(info.apkName)
+                .setDescription("little-p")
+                .setMimeType("application/vnd.android.package-archive")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalFilesDir(ctx, null, "update/" + info.apkName)
+            pendingFile = file
+            pendingDownloadId = dm.enqueue(request)
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** True when the finished download (matched by id) succeeded. */
+    fun isDownloadOk(context: Context, id: Long): Boolean {
+        if (id <= 0 || id != pendingDownloadId) return false
+        return try {
+            val dm = context.getSystemService(DownloadManager::class.java)
+            val cursor = dm.query(DownloadManager.Query().setFilterById(id))
+            cursor.use { c ->
+                if (c.moveToFirst()) {
+                    val status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                    status == DownloadManager.STATUS_SUCCESSFUL
+                } else {
+                    false
+                }
+            }
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** Opens the downloaded APK with the system installer (needs FileProvider). */
+    fun promptInstall(context: Context) {
+        val file = pendingFile ?: return
+        if (!file.exists()) return
+        try {
+            val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
+            val intent = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        } catch (e: Exception) {
+            // installer not reachable — ignore
+        }
+    }
+
+    private fun httpGet(url: String): String {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 15_000
+        conn.setRequestProperty("Accept", "application/vnd.github+json")
+        conn.setRequestProperty("User-Agent", "little-p-android")
+        try {
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.readText() ?: ""
+            if (code !in 200..299) throw RuntimeException("HTTP $code")
+            return text
+        } finally {
+            conn.disconnect()
+        }
+    }
+}
