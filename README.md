@@ -61,15 +61,22 @@ little-t tor (демон, без Tor Browser) со снежными мостам
   (`useLegacyPackaging = true`) — tor и снежинка запускаются из
   `nativeLibraryDir`, это разрешённый на Android способ запускать бинарники.
 
-## Быстрый старт: готовый APK
+## Быстрый старт: готовый APK через GitHub Actions (1 минута)
 
-1. Открой вкладку **Actions** этого репозитория → workflow **Build APK**.
-2. Скачай артефакт **little-p-apk** (debug + unsigned release).
-3. Установи на телефон (`adb install little-p-debug.apk`) или на ТВ
-   (`adb install` через adb-over-network / USB-отладка на телевизоре).
+Workflow сборки лежит в репозитории как `ci/build-apk.yml` (GitHub запрещает
+заливать workflow-файлы токеном без скоупа `workflow`). Чтобы включить
+автосборку:
 
-Сборка в CI запускается на каждый push в `main`: Go собирает снежинку,
-Gradle — APK.
+1. На GitHub открой репозиторий → **Add file → Create new file**.
+2. Имя файла: `.github/workflows/build.yml`, содержимое — скопируй из
+   [`ci/build-apk.yml`](ci/build-apk.yml) и закоммить.
+3. Открой вкладку **Actions** → workflow **Build APK** → скачай артефакт
+   **little-p-apk** (debug + unsigned release).
+4. Установи: `adb install little-p-debug.apk` (телефон или ТВ через
+   adb-over-network / USB-отладку).
+
+После этого APK будет собираться на каждый push в `main`: Go собирает
+снежинку, Gradle — APK.
 
 ## Сборка из исходников
 
@@ -132,7 +139,7 @@ little-p/
 │   └── Format.kt              # «1.0 KB/s»
 ├── app/src/main/res/          # layout, строки en/ru/zh, иконки, TV-banner
 ├── scripts/build-snowflake.sh # сборка libsnowflake-client.so (Go)
-└── .github/workflows/build.yml# CI: снежинка + APK
+└── ci/build-apk.yml           # workflow для GitHub Actions (скопируй в .github/workflows/)
 ```
 
 ## Лицензия
