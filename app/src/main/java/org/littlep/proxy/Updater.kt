@@ -125,7 +125,8 @@ object Updater {
     fun download(context: Context, info: Info): Boolean {
         return try {
             val ctx = context.applicationContext
-            val file = File(File(ctx.getExternalFilesDir(null), "update"), info.apkName)
+            val base = ctx.getExternalFilesDir(null) ?: return false
+            val file = File(File(base, "update"), info.apkName)
             file.delete() // DownloadManager refuses an existing destination
             val dm = ctx.getSystemService(DownloadManager::class.java)
             val request = DownloadManager.Request(Uri.parse(info.apkUrl))
