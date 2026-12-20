@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark theme on purpose: fits a proxy app and looks right on Android TV -->
+    <style name="Theme.LittleP" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:statusBarColor">@color/purple_dark</item>
+        <item name="android:navigationBarColor">@color/card</item>
+        <item name="colorAccent">@color/purple</item>
+        <item name="colorControlActivated">@color/purple</item>
+        <item name="colorButtonNormal">@color/card</item>
+    </style>
+</resources>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="background">#14121A</color>
+    <color name="card">#1E1B26</color>
+    <color name="text_primary">#EDEAF2</color>
+    <color name="text_secondary">#A9A3B5</color>
+    <color name="purple">#8F5EB4</color>
+    <color name="purple_dark">#59316B</color>
+    <color name="purple_primary">#7E4798</color>
+    <color name="green">#7BC96F</color>
+    <color name="red">#E05656</color>
+    <color name="yellow">#E5C15A</color>
+    <color name="ic_launcher_background">#59316B</color>
+</resources>

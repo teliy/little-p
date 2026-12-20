@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Little P</string>
+    <string name="subtitle">Tor proxy with Snowflake bridges</string>
+
+    <string name="status_stopped">Tor: stopped</string>
+    <string name="status_starting">Tor: starting…</string>
+    <string name="status_running">Tor: running (PID %1$s)</string>
+    <string name="status_stopping">Tor: stopping…</string>
+
+    <string name="bootstrap">Connecting: %1$d%% — %2$s</string>
+    <string name="bootstrap_unknown">Connecting…</string>
+    <string name="checking">Checking…</string>
+
+    <string name="section_exit">EXIT NODE</string>
+    <string name="exit_unknown">Not checked yet</string>
+    <string name="exit_ip">Exit IP: %1$s</string>
+    <string name="exit_country">Country: %1$s (%2$s)</string>
+    <string name="exit_isp">Provider: %1$s</string>
+
+    <string name="section_speed">SPEED</string>
+    <string name="speed_rx">Received: %1$s</string>
+    <string name="speed_tx">Sent: %1$s</string>
+
+    <string name="section_bridges">BRIDGES</string>
+    <string name="bridges_info">Snowflake bridges: %1$d</string>
+
+    <string name="section_port">CLIENT CONNECTION</string>
+    <string name="port_value">127.0.0.1:9050</string>
+    <string name="port_hint">SOCKS5 proxy — point your clients at this address</string>
+
+    <string name="btn_check">Check connection</string>
+    <string name="btn_bridges">Update bridges</string>
+    <string name="btn_stop">Stop Tor</string>
+    <string name="btn_start">Start Tor</string>
+
+    <string name="language">Language: %1$s</string>
+    <string name="language_hint">The interface language follows your phone settings (English / Русский / 中文)</string>
+
+    <string name="warning_pt_missing">libsnowflake-client.so not found — Snowflake bridges will not work. Build it with scripts/build-snowflake.sh (see README) or grab the CI APK.</string>
+    <string name="error_prefix">Error: %1$s</string>
+
+    <string name="toast_check_ok">Connection is working</string>
+    <string name="toast_check_fail">Connection check failed</string>
+    <string name="toast_bridges_ok">Bridges updated (%1$d)</string>
+    <string name="toast_bridges_fail">Could not fetch new bridges</string>
+
+    <string name="notif_channel">Tor status</string>
+    <string name="notif_starting">Starting Tor…</string>
+    <string name="notif_running">Tor is running</string>
+    <string name="notif_stopping">Stopping Tor…</string>
+    <string name="notif_port">SOCKS5 127.0.0.1:9050</string>
+</resources>
