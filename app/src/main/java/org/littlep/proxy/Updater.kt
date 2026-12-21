@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.FileProvider
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -65,7 +66,20 @@ object Updater {
         val installedCode = installedVersionCode(context.applicationContext)
         executor.execute {
             val result: Result = try {
-                val release = JSONObject(httpGet("https://api.github.com/repos/$REPO/releases/latest"))
+                // NOTE: /releases/latest never returns pre-releases (it 404s on
+                // repos that publish only those) — walk the release list instead,
+                // newest first, and take the first release that has assets.
+                val releases = JSONArray(httpGet("https://api.github.com/repos/$REPO/releases?per_page=10"))
+                var release: JSONObject? = null
+                for (i in 0 until releases.length()) {
+                    val r = releases.getJSONObject(i)
+                    if (r.optBoolean("draft")) continue
+                    if (r.getJSONArray("assets").length() > 0) {
+                        release = r
+                        break
+                    }
+                }
+                release = requireNotNull(release) { "no releases with assets" }
                 val assets = release.getJSONArray("assets")
 
                 var meta: JSONObject? = null

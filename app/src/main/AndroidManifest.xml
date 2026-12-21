@@ -21,6 +21,10 @@
             <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
         </intent>
     </queries>
+    <!-- Belt and suspenders for the app picker: <queries> above covers launcher
+         apps, QUERY_ALL_PACKAGES additionally guarantees full visibility on
+         API 30+ (the app is distributed through GitHub, not Play). -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
     <!-- Works on phones and on Android TV (D-pad) -->
     <uses-feature android:name="android.software.leanback" android:required="false" />

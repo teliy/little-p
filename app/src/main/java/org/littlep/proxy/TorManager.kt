@@ -6,10 +6,13 @@ import android.os.Looper
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.URL
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.HttpsURLConnection
 
 /**
@@ -83,6 +86,7 @@ object TorManager {
 
     fun start(context: Context) {
         synchronized(lifecycleLock) {
+            appContext = context.applicationContext
             if (running) return
             running = true
             stopping = false
@@ -221,6 +225,12 @@ object TorManager {
             }
         } else if (line.contains("CIRCUIT_ESTABLISHED")) {
             executor.execute { fetchExitInfo() }
+            // the tunnel works — the first successful opportunity to refresh
+            // bridges through Tor itself when the direct attempt failed earlier
+            if (autoFetchDirectFailed && !autoFetchViaTorTried) {
+                val ctx = appContext
+                if (ctx != null) autoUpdateBridges(ctx, viaTor = true)
+            }
         } else if (line.contains("CIRCUIT_NOT_ESTABLISHED")) {
             state.error = line.substringAfter("CIRCUIT_NOT_ESTABLISHED").trim().ifEmpty { null }
         }
@@ -287,15 +297,36 @@ object TorManager {
 
     // ---------------------------------------------------------------- bridges
 
+    /**
+     * Bridge storage (all persisted in filesDir, so they survive restarts):
+     *  - bridges_manual.txt  — lines the user entered in «Мои мосты»;
+     *  - bridges_fetched.txt — lines fetched from bridges.torproject.org
+     *    (the "Update bridges" button and the automatic refresh);
+     *  - fetch_stamp         — epoch millis of the last successful auto-fetch.
+     * Both lists are merged (manual first) when torrc is written; the built-in
+     * default snowflake bridge is used only while both are empty. The old
+     * single bridges.txt is migrated to bridges_manual.txt once.
+     */
+    private const val AUTO_FETCH_INTERVAL_MS = 6 * 60 * 60 * 1000L
+
+    @Volatile private var autoFetchDirectFailed = false
+    @Volatile private var autoFetchViaTorTried = false
+    @Volatile private var appContext: Context? = null
+    private val fetchInFlight = AtomicBoolean(false)
+
     /** Fetches fresh snowflake AND obfs4 bridge lines from bridges.torproject.org and restarts tor. */
     fun updateBridges(context: Context, callback: (Boolean, Int) -> Unit) {
         executor.execute {
+            val ctx = context.applicationContext
             var ok = false
             var count = 0
             try {
-                val lines = fetchBridges()
+                // direct first; if the ISP blocks bridges.torproject.org and
+                // tor is already up, retry the same request through Tor itself
+                var lines = fetchBridges(direct = true)
+                if (lines.isEmpty() && running) lines = fetchBridges(direct = false)
                 if (lines.isNotEmpty()) {
-                    saveBridges(context.applicationContext, lines)
+                    saveFetchedBridges(ctx, lines)
                     count = lines.size
                     ok = true
                 }
@@ -303,11 +334,70 @@ object TorManager {
                 // keep ok=false
             }
             if (ok && running) {
-                relaunch(context.applicationContext)
+                relaunch(ctx)
+            } else {
+                state.bridgeCount = loadBridges(ctx).size
             }
             mainHandler.post { callback(ok, count) }
         }
     }
+
+    /**
+     * Automatic refresh "at the first successful opportunity" (silent):
+     *  - the app opened → try bridges.torproject.org directly;
+     *  - direct attempt failed this session → as soon as Tor has established
+     *    a circuit, fetch through Tor itself (once per session).
+     * Fresh lines are saved to bridges_fetched.txt and used from now on.
+     */
+    fun autoUpdateBridges(context: Context, viaTor: Boolean = false) {
+        if (!fetchInFlight.compareAndSet(false, true)) return
+        val ctx = context.applicationContext
+        executor.execute {
+            try {
+                val lines = when {
+                    viaTor -> {
+                        autoFetchViaTorTried = true
+                        fetchBridges(direct = false)
+                    }
+                    shouldAutoFetchNow(ctx) -> fetchBridges(direct = true).also {
+                        if (it.isEmpty()) autoFetchDirectFailed = true
+                    }
+                    else -> emptyList()
+                }
+                if (lines.isNotEmpty()) applyFetchedBridges(ctx, lines)
+            } catch (e: Exception) {
+                // silent — the "Update bridges" button remains for manual refresh
+            } finally {
+                fetchInFlight.set(false)
+            }
+        }
+    }
+
+    /** No more than once per 6 hours — but always while nothing was fetched yet. */
+    private fun shouldAutoFetchNow(ctx: Context): Boolean {
+        val f = bridgesFetchedFile(ctx)
+        if (!f.exists() || f.length() == 0L) return true
+        val last = try {
+            fetchStampFile(ctx).readText().trim().toLongOrNull() ?: 0L
+        } catch (e: Exception) {
+            0L
+        }
+        return System.currentTimeMillis() - last > AUTO_FETCH_INTERVAL_MS
+    }
+
+    /** Persists fetched lines; restarts tor only while it is not healthy yet (stuck bootstrap). */
+    private fun applyFetchedBridges(ctx: Context, lines: List<String>) {
+        val changed = lines.joinToString("\n") != readTrimmed(bridgesFetchedFile(ctx))
+        saveFetchedBridges(ctx, lines)
+        try { fetchStampFile(ctx).writeText(System.currentTimeMillis().toString()) } catch (e: Exception) { }
+        state.bridgeCount = loadBridges(ctx).size
+        computePtAvailability(ctx)
+        // a working tunnel is left alone (the fresh bridges are used on the
+        // next start); a stuck one gets the fresh bridges right away
+        if (changed && (!running || !torHealthy())) relaunch(ctx)
+    }
+
+    private fun torHealthy(): Boolean = state.bootstrapPercent >= 100 && state.exitIp != null
 
     private val bridgeLineRegex = Regex("snowflake\\s+([0-9.]+:\\d+)\\s+([0-9A-Fa-f]{40})")
 
@@ -319,16 +409,18 @@ object TorManager {
     /** Vanilla bridge: "1.2.3.4:443" or "1.2.3.4:443 FINGERPRINT" (IPv4 or "[IPv6]:port"). */
     private val vanillaRegex = Regex("^(\\[[0-9A-Fa-f:]+]|[0-9.]+):\\d+(\\s+[0-9A-Fa-f]{40})?$")
 
-    private fun fetchBridges(): List<String> {
+    private fun fetchBridges(direct: Boolean): List<String> {
+        val proxy: Proxy? = if (direct) null else
+            Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", SOCKS_PORT))
         val out = ArrayList<String>()
         try {
-            val text = fetchBridgesPage("snowflake")
+            val text = fetchBridgesPage("snowflake", proxy)
             bridgeLineRegex.findAll(text)
                 .map { "snowflake ${it.groupValues[1]} ${it.groupValues[2]}" }
                 .forEach { out += it }
         } catch (e: Exception) { }
         try {
-            val text = fetchBridgesPage("obfs4")
+            val text = fetchBridgesPage("obfs4", proxy)
             obfs4LineRegex.findAll(text)
                 .map { it.value }
                 .forEach { out += it }
@@ -336,9 +428,10 @@ object TorManager {
         return out.distinct()
     }
 
-    private fun fetchBridgesPage(transport: String): String {
-        val conn = URL("https://bridges.torproject.org/bridges?transport=$transport")
-            .openConnection() as HttpsURLConnection
+    private fun fetchBridgesPage(transport: String, proxy: Proxy?): String {
+        val url = URL("https://bridges.torproject.org/bridges?transport=$transport")
+        val conn = (if (proxy != null) url.openConnection(proxy) else url.openConnection())
+            as HttpsURLConnection
         conn.connectTimeout = 15_000
         conn.readTimeout = 15_000
         conn.setRequestProperty("User-Agent", "Mozilla/5.0 (little-p)")
@@ -349,15 +442,36 @@ object TorManager {
         }
     }
 
-    private fun bridgesFile(context: Context) = File(context.filesDir, "bridges.txt")
+    private fun readTrimmed(f: File): String = if (f.exists()) f.readText().trim() else ""
 
-    private fun saveBridges(context: Context, lines: List<String>) {
-        bridgesFile(context).writeText(lines.joinToString("\n"))
+    private fun bridgesManualFile(context: Context) = File(context.filesDir, "bridges_manual.txt")
+    private fun bridgesFetchedFile(context: Context) = File(context.filesDir, "bridges_fetched.txt")
+    private fun fetchStampFile(context: Context) = File(context.filesDir, "fetch_stamp")
+
+    /** bridges.txt used to hold both manual and fetched lines — treat it as manual, once. */
+    private fun migrateOldBridgesFile(context: Context) {
+        val old = File(context.filesDir, "bridges.txt")
+        if (!old.exists()) return
+        val manual = bridgesManualFile(context)
+        if (!manual.exists()) {
+            try {
+                manual.writeText(old.readText())
+                old.delete()
+            } catch (e: Exception) { }
+        }
+        if (old.exists()) {
+            try { old.delete() } catch (e: Exception) { }
+        }
     }
 
-    /** Raw text of the custom bridges file (used to prefill the manual-entry dialog). */
+    private fun saveFetchedBridges(ctx: Context, lines: List<String>) {
+        bridgesFetchedFile(ctx).writeText(lines.joinToString("\n"))
+    }
+
+    /** Raw text of the user's own bridge list (used to prefill the manual-entry dialog). */
     fun manualBridgesText(context: Context): String {
-        val f = bridgesFile(context)
+        migrateOldBridgesFile(context)
+        val f = bridgesManualFile(context)
         return if (f.exists()) f.readText().trim() else ""
     }
 
@@ -422,14 +536,14 @@ object TorManager {
     fun setManualBridges(context: Context, text: String, callback: (Int, Int) -> Unit) {
         executor.execute {
             val ctx = context.applicationContext
+            migrateOldBridgesFile(ctx)
             val (lines, skipped) = parseBridgeLines(text)
             if (lines.isEmpty()) {
-                bridgesFile(ctx).delete()
-                state.bridgeCount = 1 // the built-in default bridge
+                bridgesManualFile(ctx).delete()
             } else {
-                saveBridges(ctx, lines)
-                state.bridgeCount = lines.size
+                bridgesManualFile(ctx).writeText(lines.joinToString("\n"))
             }
+            state.bridgeCount = loadBridges(ctx).size
             if (running) {
                 relaunch(ctx)
             } else {
@@ -439,13 +553,18 @@ object TorManager {
         }
     }
 
+    /** Manual lines first, then the fetched ones; the default bridge while both are empty. */
     private fun loadBridges(context: Context): List<String> {
-        val f = bridgesFile(context)
-        if (f.exists()) {
-            val (lines, _) = parseBridgeLines(f.readText())
-            if (lines.isNotEmpty()) return lines
+        migrateOldBridgesFile(context)
+        val out = ArrayList<String>()
+        for (f in arrayOf(bridgesManualFile(context), bridgesFetchedFile(context))) {
+            if (f.exists()) {
+                val (lines, _) = parseBridgeLines(f.readText())
+                for (l in lines) if (l !in out) out += l
+            }
         }
-        return listOf(DEFAULT_BRIDGE)
+        if (out.isEmpty()) out += DEFAULT_BRIDGE
+        return out
     }
 
     // ---------------------------------------------------------------- torrc

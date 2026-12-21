@@ -17,9 +17,10 @@ import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
-import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -115,6 +116,9 @@ class MainActivity : AppCompatActivity() {
 
         txtVersion.text = currentVersionLabel()
         TorManager.computePtAvailability(this)
+        // refresh bridges at the first successful opportunity (silent,
+        // the fresh lines are persisted and survive restarts)
+        TorManager.autoUpdateBridges(applicationContext)
 
         // Stop must work from every phase (STOPPED does nothing, it is a no-op inside).
         btnStartStop.setOnClickListener {
@@ -233,41 +237,83 @@ class MainActivity : AppCompatActivity() {
 
     // ---------------------------------------------------------------- bridges dialog
 
+    /**
+     * «Мои мосты»: the Сохранить / Очистить buttons sit ABOVE the input field —
+     * with a large pasted list the field scrolls internally, while the buttons
+     * always stay visible and reachable (phone + Android TV D-pad).
+     */
     private fun showManualBridgesDialog() {
-        val pad = (16 * resources.displayMetrics.density).toInt()
+        val density = resources.displayMetrics.density
+        val pad = (16 * density).toInt()
+        val dp = { v: Int -> (v * density).toInt() }
+
         val input = EditText(this).apply {
             gravity = Gravity.TOP
             inputType = InputType.TYPE_CLASS_TEXT or
                 InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            minLines = 4
+            minLines = 6
             setText(TorManager.manualBridgesText(applicationContext))
             setSelection(text.length)
         }
-        val container = FrameLayout(this).apply {
-            setPadding(pad, pad / 2, pad, 0)
-            addView(input)
+
+        val hint = TextView(this).apply {
+            setText(R.string.bridges_manual_hint)
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
         }
-        AlertDialog.Builder(this)
+
+        val btnSave = Button(this).apply { setText(R.string.bridges_save) }
+        val btnClear = Button(this).apply { setText(R.string.bridges_clear) }
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(btnSave, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(
+                btnClear,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { marginStart = dp(8) }
+            )
+        }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+            addView(btnRow)
+            addView(
+                hint,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { topMargin = dp(10) }
+            )
+            addView(
+                input,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { topMargin = dp(8) }
+            )
+        }
+
+        val dialog = AlertDialog.Builder(this)
             .setTitle(R.string.bridges_manual_title)
-            .setMessage(R.string.bridges_manual_hint)
             .setView(container)
-            .setPositiveButton(R.string.bridges_save) { _, _ ->
-                TorManager.setManualBridges(applicationContext, input.text.toString()) { count, skipped ->
-                    val base = if (count == 0) getString(R.string.toast_manual_default)
-                    else getString(R.string.toast_manual_saved, count)
-                    val full = if (skipped > 0) base + " " + getString(R.string.toast_manual_skipped, skipped)
-                    else base
-                    Toast.makeText(this, full, Toast.LENGTH_LONG).show()
-                }
-            }
-            .setNeutralButton(R.string.bridges_clear) { _, _ ->
-                TorManager.setManualBridges(applicationContext, "") { _, _ ->
-                    Toast.makeText(this, R.string.toast_manual_default, Toast.LENGTH_SHORT).show()
-                }
-            }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+
+        btnSave.setOnClickListener {
+            dialog.dismiss()
+            TorManager.setManualBridges(applicationContext, input.text.toString()) { count, skipped ->
+                val base = if (count == 0) getString(R.string.toast_manual_default)
+                else getString(R.string.toast_manual_saved, count)
+                val full = if (skipped > 0) base + " " + getString(R.string.toast_manual_skipped, skipped)
+                else base
+                Toast.makeText(this, full, Toast.LENGTH_LONG).show()
+            }
+        }
+        btnClear.setOnClickListener {
+            // wipe the saved list, keep the dialog open so new lines can be pasted
+            input.setText("")
+            TorManager.setManualBridges(applicationContext, "") { _, _ -> }
+            Toast.makeText(this, R.string.toast_manual_default, Toast.LENGTH_SHORT).show()
+            input.requestFocus()
+        }
     }
 
     // ---------------------------------------------------------------- updates
