@@ -40,6 +40,7 @@
     <string name="language_hint">Язык интерфейса берётся из настроек телефона (Русский / English / 中文)</string>
 
     <string name="warning_pt_missing">В этом APK нет транспорта: %1$s — мосты этого типа не подключатся. Установите APK, собранный в CI (кнопка «Проверить обновления» или релиз на GitHub), либо соберите транспорты скриптом scripts/build-transports.sh.</string>
+    <string name="warning_bootstrap_stuck">Tor застрял на %1$d%% уже %2$d мин — скорее всего, мосты недоступны. Нажмите «Обновить мосты», замените строки в «Мои мосты» или очистите поле, чтобы использовать автоматически сохранённые.</string>
     <string name="error_prefix">Ошибка: %1$s</string>
 
     <string name="toast_check_ok">Соединение работает</string>

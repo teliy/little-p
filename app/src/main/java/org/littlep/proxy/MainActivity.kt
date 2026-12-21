@@ -451,6 +451,15 @@ class MainActivity : AppCompatActivity() {
         if (st.ptMissing.isNotEmpty()) {
             txtWarning.text = getString(R.string.warning_pt_missing, st.ptMissing.joinToString(", "))
             txtWarning.visibility = View.VISIBLE
+        } else if (bootstrapStallMinutes(st) >= 2) {
+            // Tor sits at a low bootstrap for minutes — most likely the bridges
+            // are unreachable (dead / blocked); tell the user what to do
+            txtWarning.text = getString(
+                R.string.warning_bootstrap_stuck,
+                st.bootstrapPercent,
+                bootstrapStallMinutes(st)
+            )
+            txtWarning.visibility = View.VISIBLE
         } else {
             txtWarning.visibility = View.GONE
         }
@@ -465,6 +474,12 @@ class MainActivity : AppCompatActivity() {
         val langName = locale.displayLanguage
             .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
         txtLanguage.text = getString(R.string.language, langName)
+    }
+
+    /** Minutes since the last bootstrap progress change (0 while not bootstrapping slowly). */
+    private fun bootstrapStallMinutes(st: TorManager.State): Long {
+        if (st.phase != TorManager.Phase.RUNNING || st.bootstrapPercent !in 1..49) return 0
+        return (System.currentTimeMillis() - st.bootstrapChangedAt) / 60_000
     }
 
     private fun renderTunnel() {

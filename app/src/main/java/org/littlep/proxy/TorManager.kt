@@ -30,6 +30,8 @@ object TorManager {
         @Volatile var phase: Phase = Phase.STOPPED
         @Volatile var bootstrapPercent = 0
         @Volatile var bootstrapSummary: String? = null
+        /** Epoch ms of the last change of bootstrapPercent — used for the stall hint. */
+        @Volatile var bootstrapChangedAt = System.currentTimeMillis()
         @Volatile var pid: Int? = null
         @Volatile var exitIp: String? = null
         @Volatile var exitCountry: String? = null
@@ -101,6 +103,7 @@ object TorManager {
     private fun resetState() {
         state.bootstrapPercent = 0
         state.bootstrapSummary = null
+        state.bootstrapChangedAt = System.currentTimeMillis()
         state.pid = null
         state.rxSpeed = 0
         state.txSpeed = 0
@@ -207,7 +210,11 @@ object TorManager {
 
     private fun parseTorLog(line: String) {
         bootstrapLogRegex.find(line)?.let { m ->
-            state.bootstrapPercent = m.groupValues[1].toIntOrNull() ?: state.bootstrapPercent
+            val p = m.groupValues[1].toIntOrNull()
+            if (p != null && p != state.bootstrapPercent) {
+                state.bootstrapPercent = p
+                state.bootstrapChangedAt = System.currentTimeMillis()
+            }
             state.bootstrapSummary = m.groupValues[2]
         }
     }
@@ -218,7 +225,12 @@ object TorManager {
             for (p in line.split(' ')) {
                 when {
                     p.startsWith("PROGRESS=") ->
-                        p.substringAfter('=').toIntOrNull()?.let { state.bootstrapPercent = it }
+                        p.substringAfter('=').toIntOrNull()?.let {
+                            if (it != state.bootstrapPercent) {
+                                state.bootstrapPercent = it
+                                state.bootstrapChangedAt = System.currentTimeMillis()
+                            }
+                        }
                     p.startsWith("SUMMARY=") ->
                         state.bootstrapSummary = p.substringAfter('=')
                 }
@@ -385,19 +397,15 @@ object TorManager {
         return System.currentTimeMillis() - last > AUTO_FETCH_INTERVAL_MS
     }
 
-    /** Persists fetched lines; restarts tor only while it is not healthy yet (stuck bootstrap). */
+    /** Persists fetched lines. Tor is NEVER restarted automatically — an in-progress
+     *  bootstrap (possibly slow, not dead) must not be interrupted; the fresh lines
+     *  are picked up on the next start. The button restarts explicitly. */
     private fun applyFetchedBridges(ctx: Context, lines: List<String>) {
-        val changed = lines.joinToString("\n") != readTrimmed(bridgesFetchedFile(ctx))
         saveFetchedBridges(ctx, lines)
         try { fetchStampFile(ctx).writeText(System.currentTimeMillis().toString()) } catch (e: Exception) { }
         state.bridgeCount = loadBridges(ctx).size
         computePtAvailability(ctx)
-        // a working tunnel is left alone (the fresh bridges are used on the
-        // next start); a stuck one gets the fresh bridges right away
-        if (changed && (!running || !torHealthy())) relaunch(ctx)
     }
-
-    private fun torHealthy(): Boolean = state.bootstrapPercent >= 100 && state.exitIp != null
 
     private val bridgeLineRegex = Regex("snowflake\\s+([0-9.]+:\\d+)\\s+([0-9A-Fa-f]{40})")
 
@@ -441,8 +449,6 @@ object TorManager {
             conn.disconnect()
         }
     }
-
-    private fun readTrimmed(f: File): String = if (f.exists()) f.readText().trim() else ""
 
     private fun bridgesManualFile(context: Context) = File(context.filesDir, "bridges_manual.txt")
     private fun bridgesFetchedFile(context: Context) = File(context.filesDir, "bridges_fetched.txt")
@@ -553,18 +559,27 @@ object TorManager {
         }
     }
 
-    /** Manual lines first, then the fetched ones; the default bridge while both are empty. */
+    /**
+     * Manual lines win: if «Мои мосты» is non-empty, EXACTLY those lines go to
+     * torrc — mixing in auto-fetched bridges makes Tor sample up to 3 of them
+     * as entry guards, and if dead ones get sampled the bootstrap stalls at
+     * 10% for a very long time even when the user's bridges are fine.
+     * Fetched lines apply only while the manual list is empty (they are still
+     * saved automatically as a fallback); the built-in bridge is the last resort.
+     */
     private fun loadBridges(context: Context): List<String> {
         migrateOldBridgesFile(context)
-        val out = ArrayList<String>()
-        for (f in arrayOf(bridgesManualFile(context), bridgesFetchedFile(context))) {
-            if (f.exists()) {
-                val (lines, _) = parseBridgeLines(f.readText())
-                for (l in lines) if (l !in out) out += l
-            }
+        val manual = bridgesManualFile(context)
+        if (manual.exists()) {
+            val (lines, _) = parseBridgeLines(manual.readText())
+            if (lines.isNotEmpty()) return lines
         }
-        if (out.isEmpty()) out += DEFAULT_BRIDGE
-        return out
+        val fetched = bridgesFetchedFile(context)
+        if (fetched.exists()) {
+            val (lines, _) = parseBridgeLines(fetched.readText())
+            if (lines.isNotEmpty()) return lines
+        }
+        return listOf(DEFAULT_BRIDGE)
     }
 
     // ---------------------------------------------------------------- torrc

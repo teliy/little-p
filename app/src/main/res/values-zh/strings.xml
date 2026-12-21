@@ -40,6 +40,7 @@
     <string name="language_hint">界面语言跟随系统设置（中文 / Русский / English）</string>
 
     <string name="warning_pt_missing">APK 中缺少传输组件：%1$s — 此类网桥无法连接。请安装 CI 构建的 APK（“检查更新”按钮或 GitHub 发布页），或用 scripts/build-transports.sh 自行编译。</string>
+    <string name="warning_bootstrap_stuck">Tor 已在 %1$d%% 卡住 %2$d 分钟——网桥很可能无法连接。请点击“更新网桥”，在“我的网桥”中更换，或清空该字段以使用自动保存的网桥。</string>
     <string name="error_prefix">错误：%1$s</string>
 
     <string name="toast_check_ok">连接正常</string>

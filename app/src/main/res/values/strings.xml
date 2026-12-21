@@ -40,6 +40,7 @@
     <string name="language_hint">The interface language follows your phone settings (English / Русский / 中文)</string>
 
     <string name="warning_pt_missing">This APK does not bundle the transport: %1$s — bridges of this type will not connect. Install the CI-built APK (button “Check updates” or the release on GitHub) or build the transports with scripts/build-transports.sh.</string>
+    <string name="warning_bootstrap_stuck">Tor is stuck at %1$d%% for %2$d min — the bridges are most likely unreachable. Tap “Update bridges”, replace the lines in “My bridges”, or clear that field to use the auto-saved ones.</string>
     <string name="error_prefix">Error: %1$s</string>
 
     <string name="toast_check_ok">Connection is working</string>
