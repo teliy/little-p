@@ -85,6 +85,9 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         private const val TAG = "TunnelVpn"
         private const val CHANNEL_ID = "tunnel_status"
         private const val NOTIFICATION_ID = 2
+        private const val LOG_MAX_BYTES = 2L * 1024 * 1024
+        private const val LOG_KEEP_BYTES = 512L * 1024
+        private const val LOG_POLL_MS = 5000L
 
         val state = TunnelState
 
@@ -175,6 +178,9 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         val myGen = tunnelGen.incrementAndGet()
         Thread {
             try {
+                // a fresh run starts with a fresh sing-box log
+                File(singBoxLogPath).delete()
+                synchronized(this@TunnelVpnService) { logTailOffset = 0 }
                 setupOnce()
                 ensureTorRunning()
 
@@ -196,17 +202,22 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
                 commandServer = server
                 openTunGen = myGen
-                server.startOrReloadService(TunnelConfig.build(), buildOverrideOptions())
+                server.startOrReloadService(
+                    TunnelConfig.build(singBoxLogPath),
+                    buildOverrideOptions()
+                )
 
                 state.phase = TunnelState.Phase.ON
                 updateNotification()
                 LogJournal.i("tunnel", getString(R.string.log_tunnel_on))
+                startLogTailer()
             } catch (e: Exception) {
                 Log.e(TAG, "tunnel start failed", e)
                 LogJournal.e(
                     "tunnel",
                     getString(R.string.log_tunnel_error, e.message ?: e.javaClass.simpleName)
                 )
+                dumpLogTail()
                 if (myGen == tunnelGen.get()) {
                     state.error = e.message ?: e.javaClass.simpleName
                 }
@@ -243,6 +254,7 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
                 ifaceListener?.let { closeDefaultInterfaceMonitor(it) }
             } finally {
+                stopLogTailer()
                 stopping.set(false)
                 state.phase = TunnelState.Phase.OFF
                 LogJournal.i("tunnel", getString(R.string.log_tunnel_off))
@@ -259,7 +271,10 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         val server = commandServer ?: return
         Thread {
             try {
-                server.startOrReloadService(TunnelConfig.build(), buildOverrideOptions())
+                server.startOrReloadService(
+                    TunnelConfig.build(singBoxLogPath),
+                    buildOverrideOptions()
+                )
             } catch (e: Exception) {
                 Log.e(TAG, "tunnel reload failed", e)
                 state.error = e.message ?: e.javaClass.simpleName
@@ -276,7 +291,9 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             val tmp = File(cacheDir, "box_tmp").apply { mkdirs() }
             opts.workingPath = work.absolutePath
             opts.tempPath = tmp.absolutePath
-            opts.fixAndroidStack = false
+            // Same as the official sing-box app (Bugs.fixAndroidStack): the
+            // Go network-stack workaround is required on modern Android.
+            opts.fixAndroidStack = true
             opts.commandServerListenPort = 0
             opts.commandServerSecret = ""
             opts.logMaxLines = 3000
@@ -568,6 +585,89 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     override fun createBridge(options: BridgeOptions?): BridgeSession =
         error("createBridge: not supported")
 
+
+    // ---------------------------------------------------------------- sing-box log tailer
+
+    /**
+     * Reads new sing-box log lines every LOG_POLL_MS and pushes ERROR/WARN
+     * ones into the journal. Runs until the tunnel is stopped.
+     */
+    private fun startLogTailer() {
+        stopLogTailer()
+        val t = Thread {
+            var lastLogged: String? = null
+            while (!stopping.get()) {
+                try {
+                    val f = File(singBoxLogPath)
+                    if (f.exists()) {
+                        truncateOversizedLog(f)
+                        for (line in readNewLogLines(f)) {
+                            val isErr = line.contains(" ERROR ")
+                            val isWarn = line.contains(" WARN ")
+                            if (!isErr && !isWarn) continue
+                            // avoid journal spam: identical repeated errors are logged once
+                            if (line == lastLogged) continue
+                            lastLogged = line
+                            if (isErr) LogJournal.e("tunnel", line.trim()) else LogJournal.w("tunnel", line.trim())
+                        }
+                    }
+                } catch (e: Exception) {
+                    // the file may be recreated mid-run — restart from zero
+                    logTailOffset = 0
+                }
+                try {
+                    Thread.sleep(LOG_POLL_MS)
+                } catch (e: InterruptedException) {
+                    break
+                }
+            }
+        }.apply { isDaemon = true; name = "tunnel-log-tailer" }
+        logTailThread = t
+        t.start()
+    }
+
+    private fun stopLogTailer() {
+        val t = logTailThread
+        logTailThread = null
+        t?.interrupt()
+    }
+
+    /** Appends only lines beyond the last read offset; keeps the offset fresh. */
+    private fun readNewLogLines(f: File): List<String> {
+        val out = ArrayList<String>()
+        val from = synchronized(this) { logTailOffset }
+        f.useLines { lines ->
+            var i = 0L
+            for (raw in lines) {
+                if (i >= from) out.add(raw)
+                i++
+                if (out.size > 400) break
+            }
+        }
+        synchronized(this) { logTailOffset = from + out.size }
+        return out
+    }
+
+    /** Keeps the sing-box log from growing without bound (rotates to the last 512 KB). */
+    private fun truncateOversizedLog(f: File) {
+        if (f.length() <= LOG_MAX_BYTES) return
+        val lines = f.readLines()
+        val keep = lines.takeLast((LOG_KEEP_BYTES / 120).toInt())
+        val tmp = File(singBoxLogPath + ".tmp")
+        tmp.writeText(keep.joinToString("\n", postfix = "\n"))
+        if (tmp.renameTo(f)) synchronized(this) { logTailOffset = 0 }
+    }
+
+    /** Dumps the last sing-box log lines into the journal (used on start failure). */
+    private fun dumpLogTail() {
+        runCatching {
+            val f = File(singBoxLogPath)
+            if (!f.exists()) return
+            val tail = f.readLines().takeLast(15)
+            for (line in tail) LogJournal.i("tunnel", line.trim())
+        }
+    }
+
     // ---------------------------------------------------------------- CommandServerHandler
 
     override fun serviceStop() {
@@ -576,7 +676,10 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     override fun serviceReload() {
         runCatching {
-            commandServer?.startOrReloadService(TunnelConfig.build(), buildOverrideOptions())
+            commandServer?.startOrReloadService(
+                TunnelConfig.build(singBoxLogPath),
+                buildOverrideOptions()
+            )
         }
     }
 

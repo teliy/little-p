@@ -7,26 +7,39 @@ import org.littlep.proxy.TorManager
 /**
  * Builds the sing-box configuration used by the per-app VPN tunnel.
  *
- * Flow: TUN -> (hijack DNS -> DNS-over-TCP through Tor) / (TCP through Tor
- * SOCKS5 127.0.0.1:9050). LAN traffic stays direct; non-DNS UDP is rejected
- * explicitly (Tor SOCKS5 has no UDP support), everything else is routed
- * through the local Tor daemon, which itself connects via the configured
- * bridges (snowflake / obfs4).
+ * Flow: TUN -> (hijack DNS -> tor's own DNSPort 127.0.0.1:9053, resolved
+ * through the tor circuits — the same path Telegram uses via SOCKS) /
+ * (TCP through Tor SOCKS5 127.0.0.1:9050). LAN traffic stays direct;
+ * non-DNS UDP is rejected explicitly (Tor SOCKS5 has no UDP support),
+ * everything else is routed through the local Tor daemon, which itself
+ * connects via the configured bridges (snowflake / obfs4).
  */
 object TunnelConfig {
 
-    fun build(): String {
+    /**
+     * @param logPath optional absolute path for the sing-box log file
+     * (used by TunnelVpnService to surface engine errors in the journal).
+     */
+    fun build(logPath: String? = null): String {
         val root = JSONObject()
 
-        root.put("log", JSONObject().put("level", "warn"))
+        // Info level: per-connection lines let the journal show WHY the tunnel
+        // is silent on a device (e.g. a socks rejection from the tor process).
+        val log = JSONObject().put("level", "info").put("timestamp", true)
+        if (logPath != null) log.put("output", logPath)
+        root.put("log", log)
 
-        // DNS: resolve through Tor with DNS-over-TCP (Tor's SOCKS5 carries TCP only).
+        // DNS: resolve through Tor's built-in DNSPort. This is what Orbot uses:
+        // the resolution goes over the tor circuit itself (like a hostname sent
+        // through SOCKS5), so no public resolver port can block it. DNS-over-TCP
+        // to 1.1.1.1 was unreliable here: many tor exits reject TCP port 53, and
+        // each failed lookup silently killed the tunnelled apps' name resolution.
         val dnsServer = JSONObject()
-            .put("type", "tcp")
+            .put("type", "udp")
             .put("tag", "dns-tor")
-            .put("server", "1.1.1.1")
-            .put("server_port", 53)
-            .put("detour", "tor-out")
+            .put("server", "127.0.0.1")
+            .put("server_port", TorManager.DNS_PORT)
+            .put("detour", "direct-out")
         val dns = JSONObject()
             .put("servers", JSONArray().put(dnsServer))
             .put("final", "dns-tor")
@@ -34,11 +47,13 @@ object TunnelConfig {
         root.put("dns", dns)
 
         // TUN inbound; sing-box asks the VPN service for the fd via openTun().
+        // MTU 9000 matches sing-box's own Android default (large packets are
+        // re-segmented by the engine, never by the physical link).
         val tun = JSONObject()
             .put("type", "tun")
             .put("tag", "tun-in")
             .put("address", JSONArray().put("172.18.0.1/30").put("fdfe:dcba:9876::1/126"))
-            .put("mtu", 8500)
+            .put("mtu", 9000)
             .put("auto_route", true)
         root.put("inbounds", JSONArray().put(tun))
 

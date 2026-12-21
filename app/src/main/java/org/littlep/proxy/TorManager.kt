@@ -50,6 +50,8 @@ object TorManager {
     val state = State()
 
     const val SOCKS_PORT = 9050
+    /** Tor's built-in DNS listener (used by the VPN tunnel for name resolution). */
+    const val DNS_PORT = 9053
     const val CONTROL_HOST = "127.0.0.1"
     const val CONTROL_PORT = 9051
 
@@ -703,6 +705,9 @@ object TorManager {
         state.bridgeCount = bridges.size
         val sb = StringBuilder()
         sb.append("SocksPort ").append(SOCKS_PORT).append("\n")
+        // Native tor DNS resolver for the VPN tunnel (sing-box hijacks app
+        // DNS and re-queries it here; resolution goes through tor circuits).
+        sb.append("DNSPort 127.0.0.1:").append(DNS_PORT).append("\n")
         sb.append("ControlPort ").append(CONTROL_HOST).append(":").append(CONTROL_PORT).append("\n")
         sb.append("CookieAuthentication 1\n")
         sb.append("ClientOnly 1\n")
