@@ -71,4 +71,30 @@
     <string name="notif_running">Tor 运行中</string>
     <string name="notif_stopping">正在停止 Tor…</string>
     <string name="notif_port">SOCKS5 127.0.0.1:9050</string>
+
+    <string name="section_tunnel">VPN 通道（按应用分流）</string>
+    <string name="tunnel_status_off">通道：已关闭</string>
+    <string name="tunnel_status_starting">通道：正在启动…</string>
+    <string name="tunnel_status_on">通道：已激活 — 选中的应用将通过 Tor</string>
+    <string name="tunnel_status_stopping">通道：正在停止…</string>
+    <string name="tunnel_status_error">通道错误：%1$s</string>
+    <string name="tunnel_hint">Android VPN：将所选应用的流量经 Tor SOCKS 代理转发。</string>
+    <string name="btn_tunnel_apps">选择应用</string>
+    <string name="btn_tunnel_on">开启通道</string>
+    <string name="btn_tunnel_off">关闭通道</string>
+    <string name="tunnel_vpn_denied">未授予 VPN 权限 — 通道未开启</string>
+    <string name="tunnel_toast_saved">应用列表已保存 — 通道已重新加载</string>
+
+    <string name="picker_title">通道应用选择</string>
+    <string name="picker_switch_label">排除模式</string>
+    <string name="picker_mode_exclude">排除所选应用：其余所有应用经 Tor</string>
+    <string name="picker_mode_include">仅所选应用经 Tor</string>
+    <string name="picker_search_hint">搜索应用…</string>
+    <string name="picker_selected">已选：%1$d</string>
+    <string name="picker_empty">未找到应用</string>
+    <string name="picker_save">保存</string>
+
+    <string name="notif_channel_tunnel">VPN 通道状态</string>
+    <string name="notif_tunnel_starting">正在启动 VPN 通道…</string>
+    <string name="notif_tunnel_on">VPN 通道已激活 — 流量经 Tor</string>
 </resources>

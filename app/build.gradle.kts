@@ -95,4 +95,17 @@ dependencies {
     // 0.4.9.5 is the newest tor-android whose AAR metadata does not force
     // compileSdk 37 (0.4.9.6+ declare minCompileSdk=37).
     implementation("info.guardianproject:tor-android:0.4.9.5")
+
+    // sing-box engine (libbox.aar) behind the per-app VPN tunnel.
+    // NOT committed: it is built by CI (scripts/build-libbox.sh) or by running
+    // that script locally BEFORE a Gradle build.
+    val libboxAar = file("libs/libbox.aar")
+    if (libboxAar.exists()) {
+        implementation(files(libboxAar))
+    } else {
+        logger.warn(
+            "libs/libbox.aar is missing — the VPN tunnel code will not compile. " +
+                "Run scripts/build-libbox.sh first (see README)."
+        )
+    }
 }

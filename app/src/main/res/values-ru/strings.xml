@@ -71,4 +71,30 @@
     <string name="notif_running">Tor запущен</string>
     <string name="notif_stopping">Остановка Tor…</string>
     <string name="notif_port">SOCKS5 127.0.0.1:9050</string>
+
+    <string name="section_tunnel">VPN-ТУННЕЛЬ (ПО ПРИЛОЖЕНИЯМ)</string>
+    <string name="tunnel_status_off">Туннель: выключен</string>
+    <string name="tunnel_status_starting">Туннель: запускается…</string>
+    <string name="tunnel_status_on">Туннель: активен — выбранные приложения идут через Tor</string>
+    <string name="tunnel_status_stopping">Туннель: останавливается…</string>
+    <string name="tunnel_status_error">Ошибка туннеля: %1$s</string>
+    <string name="tunnel_hint">Android VPN: трафик выбранных приложений направляется через SOCKS-прокси Tor.</string>
+    <string name="btn_tunnel_apps">Выбрать приложения</string>
+    <string name="btn_tunnel_on">Включить туннель</string>
+    <string name="btn_tunnel_off">Выключить туннель</string>
+    <string name="tunnel_vpn_denied">Разрешение на VPN не выдано — туннель не включён</string>
+    <string name="tunnel_toast_saved">Список приложений сохранён — туннель перезагружен</string>
+
+    <string name="picker_title">Приложения для туннеля</string>
+    <string name="picker_switch_label">Режим исключения</string>
+    <string name="picker_mode_exclude">Исключить выбранные: через Tor идут все остальные приложения</string>
+    <string name="picker_mode_include">Через Tor идут только выбранные приложения</string>
+    <string name="picker_search_hint">Поиск приложений…</string>
+    <string name="picker_selected">Выбрано: %1$d</string>
+    <string name="picker_empty">Приложения не найдены</string>
+    <string name="picker_save">Сохранить</string>
+
+    <string name="notif_channel_tunnel">Состояние VPN-туннеля</string>
+    <string name="notif_tunnel_starting">Запуск VPN-туннеля…</string>
+    <string name="notif_tunnel_on">VPN-туннель активен — трафик идёт через Tor</string>
 </resources>

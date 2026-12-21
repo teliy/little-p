@@ -1,0 +1,635 @@
+package org.littlep.proxy.tunnel
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.IpPrefix
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.VpnService
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import io.nekohasekai.libbox.CommandServer
+import io.nekohasekai.libbox.CommandServerHandler
+import io.nekohasekai.libbox.Libbox
+import io.nekohasekai.libbox.LocalDNSTransport
+import io.nekohasekai.libbox.NetworkInterfaceIterator
+import io.nekohasekai.libbox.OverrideOptions
+import io.nekohasekai.libbox.PlatformInterface
+import io.nekohasekai.libbox.SetupOptions
+import io.nekohasekai.libbox.StringIterator
+import io.nekohasekai.libbox.SystemProxyStatus
+import io.nekohasekai.libbox.TunOptions
+import io.nekohasekai.libbox.WIFIState
+import io.nekohasekai.libbox.BridgeOptions
+import io.nekohasekai.libbox.BridgeSession
+import io.nekohasekai.libbox.ConnectionOwner
+import io.nekohasekai.libbox.InterfaceUpdateListenerRef
+import io.nekohasekai.libbox.NeighborUpdateListenerRef
+import io.nekohasekai.libbox.Notification as BoxNotification
+import io.nekohasekai.libbox.NetworkInterface as LibboxNetworkInterface
+import io.nekohasekai.libbox.PlatformUser
+import io.nekohasekai.libbox.ShellSession
+import org.littlep.proxy.MainActivity
+import org.littlep.proxy.R
+import org.littlep.proxy.TorManager
+import org.littlep.proxy.TorProxyService
+import java.io.File
+import java.net.InetAddress
+import java.net.NetworkInterface as JavaNetworkInterface
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * UI-visible tunnel state — polled by MainActivity exactly like TorManager.state.
+ */
+object TunnelState {
+    enum class Phase { OFF, STARTING, ON, STOPPING }
+
+    @Volatile var phase: Phase = Phase.OFF
+    @Volatile var error: String? = null
+}
+
+/**
+ * Android VPN (VpnService) that routes the traffic of selected applications
+ * through the local Tor SOCKS5 proxy (per-app tunneling).
+ *
+ * The TUN device is fed to libbox (sing-box), which:
+ *   - hijacks every DNS request (UDP/TCP port 53) and resolves it via
+ *     DNS-over-TCP through Tor,
+ *   - forwards all TCP to Tor SOCKS5 127.0.0.1:9050,
+ *   - keeps LAN traffic direct.
+ *
+ * little-p itself is always excluded from the tunnel — otherwise Tor would
+ * route its own traffic back into the VPN (a loop).
+ */
+class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
+
+    companion object {
+        const val ACTION_START = "org.littlep.proxy.action.TUNNEL_START"
+        const val ACTION_STOP = "org.littlep.proxy.action.TUNNEL_STOP"
+        private const val TAG = "TunnelVpn"
+        private const val CHANNEL_ID = "tunnel_status"
+        private const val NOTIFICATION_ID = 2
+
+        val state = TunnelState()
+
+        @Volatile private var instance: TunnelVpnService? = null
+
+        /** true while the tunnel is ON or starting. */
+        val isOn: Boolean
+            get() = state.phase == TunnelState.Phase.ON || state.phase == TunnelState.Phase.STARTING
+
+        fun start(context: Context) {
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, TunnelVpnService::class.java).setAction(ACTION_START)
+            )
+        }
+
+        fun stop(context: Context) {
+            instance?.stopTunnel() ?: run { state.phase = TunnelState.Phase.OFF }
+        }
+
+        /** Re-applies the saved app list to a running tunnel (no visual restart). */
+        fun reloadApps(context: Context) {
+            instance?.reloadApps()
+        }
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var commandServer: CommandServer? = null
+    private var tunFd: ParcelFileDescriptor? = null
+    private val setupLock = Any()
+    private var setupDone = false
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
+    private var ifaceListener: InterfaceUpdateListenerRef? = null
+    private val stopping = AtomicBoolean(false)
+
+    override fun onCreate() {
+        super.onCreate()
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.notif_channel_tunnel),
+                NotificationManager.IMPORTANCE_LOW
+            )
+        )
+    }
+
+    override fun onBind(intent: Intent?): IBinder = super.onBind(intent)
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopTunnel()
+            return START_NOT_STICKY
+        }
+
+        startForegroundCompat()
+        instance = this
+
+        if (state.phase == TunnelState.Phase.STARTING || state.phase == TunnelState.Phase.STOPPING) {
+            return START_NOT_STICKY
+        }
+        if (state.phase == TunnelState.Phase.ON) {
+            // started again while running: re-apply the (maybe changed) app list
+            reloadApps()
+            return START_NOT_STICKY
+        }
+
+        if (!TunnelPrefs.excludeMode(this) && TunnelPrefs.apps(this).isEmpty()) {
+            state.error = getString(R.string.picker_empty)
+            stopTunnel()
+            return START_NOT_STICKY
+        }
+
+        state.phase = TunnelState.Phase.STARTING
+        state.error = null
+        updateNotification()
+
+        Thread {
+            try {
+                setupOnce()
+                ensureTorRunning()
+
+                val server = Libbox.newCommandServer(this@TunnelVpnService, this@TunnelVpnService)
+                try {
+                    server.start()
+                } catch (e: Exception) {
+                    runCatching { server.close() }
+                    throw e
+                }
+                commandServer = server
+                server.startOrReloadService(TunnelConfig.build(), buildOverrideOptions())
+
+                state.phase = TunnelState.Phase.ON
+                updateNotification()
+            } catch (e: Exception) {
+                Log.e(TAG, "tunnel start failed", e)
+                state.error = e.message ?: e.javaClass.simpleName
+                stopTunnel()
+            }
+        }.start()
+
+        return START_NOT_STICKY
+    }
+
+    // ---------------------------------------------------------------- lifecycle
+
+    fun stopTunnel() {
+        if (!stopping.compareAndSet(false, true)) return
+        state.phase = TunnelState.Phase.STOPPING
+        updateNotification()
+
+        Thread {
+            try {
+                val pfd = tunFd
+                tunFd = null
+                runCatching { pfd?.close() } // closing the TUN kills the VPN
+
+                val server = commandServer
+                commandServer = null
+                if (server != null) {
+                    runCatching { server.closeService() }
+                    runCatching { server.close() }
+                }
+
+                closeDefaultInterfaceMonitor(ifaceListener)
+            } finally {
+                stopping.set(false)
+                state.phase = TunnelState.Phase.OFF
+                mainHandler.post {
+                    if (instance === this) instance = null
+                    stopForegroundCompat()
+                    stopSelf()
+                }
+            }
+        }.start()
+    }
+
+    fun reloadApps() {
+        val server = commandServer ?: return
+        Thread {
+            try {
+                server.startOrReloadService(TunnelConfig.build(), buildOverrideOptions())
+            } catch (e: Exception) {
+                Log.e(TAG, "tunnel reload failed", e)
+                state.error = e.message ?: e.javaClass.simpleName
+            }
+        }.start()
+    }
+
+    private fun setupOnce() {
+        synchronized(setupLock) {
+            if (setupDone) return
+            val opts = SetupOptions()
+            opts.basePath = filesDir.absolutePath
+            val work = File(filesDir, "box_work").apply { mkdirs() }
+            val tmp = File(cacheDir, "box_tmp").apply { mkdirs() }
+            opts.workingPath = work.absolutePath
+            opts.tempPath = tmp.absolutePath
+            opts.fixAndroidStack = false
+            opts.commandServerListenPort = 0
+            opts.commandServerSecret = ""
+            opts.logMaxLines = 3000
+            opts.debug = false
+            opts.crashReportSource = "Tunnel"
+            opts.appVersion = packageManager.getPackageInfo(packageName, 0).let {
+                @Suppress("DEPRECATION")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) it.longVersionCode.toInt()
+                else it.versionCode
+            }.toString()
+            opts.appMarketingVersion = "little-p"
+            opts.oomKillerEnabled = false
+            opts.oomKillerDisabled = false
+            opts.oomMemoryLimit = 0L
+            opts.powerReportEnabled = false
+            opts.platformMetadata = "{}"
+            Libbox.setup(opts)
+            setupDone = true
+        }
+    }
+
+    /** Tor must be up for the tunnel to be useful — start it automatically. */
+    private fun ensureTorRunning() {
+        val phase = TorManager.state.phase
+        if (phase == TorManager.Phase.RUNNING || phase == TorManager.Phase.STARTING) return
+        ContextCompat.startForegroundService(
+            this,
+            Intent(this, TorProxyService::class.java).setAction(TorProxyService.ACTION_START)
+        )
+    }
+
+    private fun buildOverrideOptions(): OverrideOptions {
+        val o = OverrideOptions()
+        o.autoRedirect = false
+        val apps = TunnelPrefs.apps(this)
+        if (TunnelPrefs.excludeMode(this)) {
+            // everything tunnels except the selected apps and little-p itself
+            o.excludePackage = StringIteratorImpl(apps + packageName)
+            o.includePackage = StringIteratorImpl(emptyList())
+        } else {
+            // only the selected apps tunnel; little-p itself never does
+            o.includePackage = StringIteratorImpl(apps.filter { it != packageName })
+            o.excludePackage = StringIteratorImpl(emptyList())
+        }
+        return o
+    }
+
+    // ---------------------------------------------------------------- openTun (called from Go)
+
+    override fun openTun(options: TunOptions): Int {
+        if (prepare(this) != null) error("android: missing vpn permission")
+
+        val builder = Builder()
+            .setSession("little-p")
+            .setMtu(options.mtu)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
+
+        val it4 = options.inet4Address
+        while (it4.hasNext()) {
+            val p = it4.next()
+            builder.addAddress(p.address, p.prefix)
+        }
+        val it6 = options.inet6Address
+        while (it6.hasNext()) {
+            val p = it6.next()
+            builder.addAddress(p.address, p.prefix)
+        }
+
+        if (options.autoRoute) {
+            if (options.dnsMode?.value != Libbox.DNSModeDisabled) {
+                val dns = options.dnsServerAddress
+                while (dns.hasNext()) builder.addDnsServer(dns.next())
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val r4 = options.inet4RouteAddress
+                var has4 = false
+                while (r4.hasNext()) {
+                    val p = r4.next()
+                    builder.addRoute(IpPrefix(InetAddress.getByName(p.address), p.prefix))
+                    has4 = true
+                }
+                if (!has4) builder.addRoute("0.0.0.0", 0)
+
+                val r6 = options.inet6RouteAddress
+                var has6 = false
+                while (r6.hasNext()) {
+                    val p = r6.next()
+                    builder.addRoute(IpPrefix(InetAddress.getByName(p.address), p.prefix))
+                    has6 = true
+                }
+                if (!has6) builder.addRoute("::", 0)
+
+                val e4 = options.inet4RouteExcludeAddress
+                while (e4.hasNext()) {
+                    val p = e4.next()
+                    builder.excludeRoute(IpPrefix(InetAddress.getByName(p.address), p.prefix))
+                }
+                val e6 = options.inet6RouteExcludeAddress
+                while (e6.hasNext()) {
+                    val p = e6.next()
+                    builder.excludeRoute(IpPrefix(InetAddress.getByName(p.address), p.prefix))
+                }
+            } else {
+                val rr4 = options.inet4RouteRange
+                while (rr4.hasNext()) {
+                    val p = rr4.next()
+                    builder.addRoute(p.address, p.prefix)
+                }
+                val rr6 = options.inet6RouteRange
+                while (rr6.hasNext()) {
+                    val p = rr6.next()
+                    builder.addRoute(p.address, p.prefix)
+                }
+            }
+
+            val inc = options.includePackage
+            while (inc.hasNext()) {
+                val pkg = inc.next()
+                try {
+                    builder.addAllowedApplication(pkg)
+                } catch (e: Exception) {
+                    Log.w(TAG, "addAllowedApplication $pkg: ${e.message}")
+                }
+            }
+            val exc = options.excludePackage
+            while (exc.hasNext()) {
+                val pkg = exc.next()
+                try {
+                    builder.addDisallowedApplication(pkg)
+                } catch (e: Exception) {
+                    Log.w(TAG, "addDisallowedApplication $pkg: ${e.message}")
+                }
+            }
+        }
+
+        val pfd = builder.establish()
+            ?: error("android: the application is not prepared or is revoked")
+        runCatching { tunFd?.close() }
+        tunFd = pfd
+        return pfd.fd
+    }
+
+    // Sockets of little-p itself must bypass the VPN even in edge cases.
+    override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
+    override fun autoDetectInterfaceControl(fd: Int) {
+        protect(fd)
+    }
+
+    // ---------------------------------------------------------------- default interface monitor
+
+    @Synchronized
+    override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListenerRef?) {
+        ifaceListener = listener
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { pushDefaultInterface() }
+            override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) { pushDefaultInterface() }
+            override fun onLost(network: Network) { pushDefaultInterface() }
+        }
+        netCallback = cb
+        try {
+            cm.registerDefaultNetworkCallback(cb)
+        } catch (e: Exception) {
+            Log.w(TAG, "registerDefaultNetworkCallback: ${e.message}")
+        }
+        pushDefaultInterface()
+    }
+
+    private fun pushDefaultInterface() {
+        val listener = ifaceListener ?: return
+        try {
+            val cm = getSystemService(ConnectivityManager::class.java)
+            val network = cm.activeNetwork
+            if (network == null) {
+                listener.updateDefaultInterface("", -1, false, false)
+                return
+            }
+            val lp = cm.getLinkProperties(network) ?: return
+            val name = lp.interfaceName ?: return
+            val idx = JavaNetworkInterface.getByName(name)?.index ?: return
+            listener.updateDefaultInterface(name, idx, false, false)
+        } catch (e: Exception) {
+            Log.w(TAG, "pushDefaultInterface: ${e.message}")
+        }
+    }
+
+    @Synchronized
+    override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListenerRef?) {
+        ifaceListener = null
+        netCallback?.let { cb ->
+            try {
+                getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(cb)
+            } catch (e: Exception) { }
+        }
+        netCallback = null
+        listener?.close()
+    }
+
+    // ---------------------------------------------------------------- interfaces list
+
+    override fun getInterfaces(): NetworkInterfaceIterator {
+        val result = ArrayList<LibboxNetworkInterface>()
+        try {
+            val cm = getSystemService(ConnectivityManager::class.java)
+            val seen = HashSet<String>()
+            for (network in cm.allNetworks) {
+                val lp = cm.getLinkProperties(network) ?: continue
+                val name = lp.interfaceName ?: continue
+                if (!seen.add(name)) continue
+                val jni = JavaNetworkInterface.getByName(name) ?: continue
+                val caps = cm.getNetworkCapabilities(network)
+                val type = when {
+                    caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> Libbox.InterfaceTypeWIFI
+                    caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> Libbox.InterfaceTypeCellular
+                    caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> Libbox.InterfaceTypeEthernet
+                    else -> Libbox.InterfaceTypeOther
+                }
+                val ni = LibboxNetworkInterface()
+                ni.index = jni.index
+                ni.mtu = try { jni.mtu } catch (e: Exception) { 0 }
+                ni.name = name
+                ni.addresses = StringIteratorImpl(
+                    jni.interfaceAddresses.map {
+                        "${it.address.hostAddress}/${it.networkPrefixLength}"
+                    }
+                )
+                // IFF_UP (0x1) always; add IFF_RUNNING (0x40) for internet-capable networks
+                ni.flags = if (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true) 65 else 1
+                ni.type = type
+                ni.dnsServer = StringIteratorImpl(lp.dnsServers.mapNotNull { it.hostAddress })
+                ni.gateway = StringIteratorImpl(lp.routes.mapNotNull { it.gateway?.hostAddress })
+                ni.metered = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) != true
+                result.add(ni)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "getInterfaces: ${e.message}")
+        }
+        return NetworkInterfaceIteratorImpl(result)
+    }
+
+    // ---------------------------------------------------------------- remaining PlatformInterface stubs
+
+    override fun localDNSTransport(): LocalDNSTransport? = null
+
+    override fun findConnectionOwner(
+        ipProtocol: Int,
+        sourceAddress: String?,
+        sourcePort: Int,
+        destinationAddress: String?,
+        destinationPort: Int
+    ): ConnectionOwner = error("findConnectionOwner: not supported")
+
+    override fun underNetworkExtension(): Boolean = false
+    override fun underAppStore(): Boolean = false
+    override fun includeAllNetworks(): Boolean = false
+    override fun readWIFIState(): WIFIState = WIFIState("", "")
+    override fun clearDNSCache() {}
+    override fun sendNotification(notification: BoxNotification?) { }
+    override fun cancelNotification(identifier: String?, typeID: Int) { }
+    override fun startNeighborMonitor(listener: NeighborUpdateListenerRef?) { }
+    override fun closeNeighborMonitor(listener: NeighborUpdateListenerRef?) { }
+    override fun registerMyInterface(name: String?) { }
+    override fun usePlatformShell(): Boolean = false
+    override fun checkPlatformShell() { }
+    override fun openShellSession(
+        user: PlatformUser?,
+        command: String?,
+        environ: StringIterator?,
+        term: String?,
+        rows: Int,
+        cols: Int
+    ): ShellSession = error("openShellSession: not supported")
+    override fun lookupUser(username: String?): PlatformUser = error("lookupUser: not supported")
+    override fun lookupSFTPServer(): String = error("lookupSFTPServer: not supported")
+    override fun readSystemSSHHostKey(): String = error("readSystemSSHHostKey: not supported")
+    override fun tailscaleHostname(): String = ""
+    override fun usePlatformBridge(): Boolean = false
+    override fun createBridge(options: BridgeOptions?): BridgeSession =
+        error("createBridge: not supported")
+
+    // ---------------------------------------------------------------- CommandServerHandler
+
+    override fun serviceStop() {
+        mainHandler.post { stopTunnel() }
+    }
+
+    override fun serviceReload() {
+        runCatching {
+            commandServer?.startOrReloadService(TunnelConfig.build(), buildOverrideOptions())
+        }
+    }
+
+    override fun getSystemProxyStatus(): SystemProxyStatus {
+        val s = SystemProxyStatus()
+        s.available = false
+        s.enabled = false
+        return s
+    }
+
+    override fun setSystemProxyEnabled(enabled: Boolean) { }
+    override fun triggerNativeCrash() { }
+    override fun writeDebugMessage(message: String?) {
+        Log.d(TAG, message ?: "")
+    }
+    override fun connectSSHAgent(): Int = -1
+
+    // ---------------------------------------------------------------- VPN service events
+
+    override fun onRevoke() {
+        // the user switched off / replaced the VPN in system settings
+        stopTunnel()
+    }
+
+    override fun onDestroy() {
+        stopTunnel()
+        super.onDestroy()
+    }
+
+    // ---------------------------------------------------------------- notification
+
+    private fun startForegroundCompat() {
+        val n = buildNotification()
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(
+                NOTIFICATION_ID, n,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            startForeground(NOTIFICATION_ID, n)
+        }
+    }
+
+    private fun stopForegroundCompat() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            stopForeground(Service.STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
+    }
+
+    private fun updateNotification() {
+        runCatching {
+            getSystemService(NotificationManager::class.java)
+                .notify(NOTIFICATION_ID, buildNotification())
+        }
+    }
+
+    private fun buildNotification(): Notification {
+        val title = when (state.phase) {
+            TunnelState.Phase.STARTING -> getString(R.string.notif_tunnel_starting)
+            TunnelState.Phase.ON -> getString(R.string.notif_tunnel_on)
+            TunnelState.Phase.STOPPING -> getString(R.string.notif_tunnel_starting)
+            TunnelState.Phase.OFF -> getString(R.string.tunnel_status_off)
+        }
+        val pi = PendingIntent.getActivity(
+            this, 1,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_littlep)
+            .setContentTitle(title)
+            .setContentText(getString(R.string.notif_port))
+            .setContentIntent(pi)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
+    }
+}
+
+/** Minimal StringIterator implementation passed back into libbox. */
+class StringIteratorImpl(values: Collection<String>) : StringIterator {
+    private val items = ArrayList(values)
+    private var idx = 0
+
+    override fun len(): Int = items.size
+    override fun hasNext(): Boolean = idx < items.size
+    override fun next(): String = items[idx++]
+}
+
+/** Minimal NetworkInterfaceIterator implementation passed back into libbox. */
+class NetworkInterfaceIteratorImpl(
+    private val items: List<LibboxNetworkInterface>
+) : NetworkInterfaceIterator {
+    private var idx = 0
+
+    override fun hasNext(): Boolean = idx < items.size
+    override fun next(): LibboxNetworkInterface = items[idx++]
+}

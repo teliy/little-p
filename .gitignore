@@ -11,3 +11,6 @@ captures/
 # snowflake-client binaries are built by scripts/build-snowflake.sh / CI
 app/src/main/jniLibs/
 .kotlin/
+# sing-box engine for the per-app VPN tunnel, built by scripts/build-libbox.sh / CI
+app/libs/
+.sing-box-build/

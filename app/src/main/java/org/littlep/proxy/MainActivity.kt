@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -25,6 +26,9 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import org.littlep.proxy.tunnel.AppPickerActivity
+import org.littlep.proxy.tunnel.TunnelState
+import org.littlep.proxy.tunnel.TunnelVpnService
 import java.util.Locale
 
 /**
@@ -56,6 +60,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnBridgesManual: Button
     private lateinit var btnUpdate: Button
     private lateinit var btnStartStop: Button
+    private lateinit var txtTunnelStatus: TextView
+    private lateinit var btnTunnelApps: Button
+    private lateinit var btnTunnelToggle: Button
 
     private val handler = Handler(Looper.getMainLooper())
 
@@ -102,6 +109,9 @@ class MainActivity : AppCompatActivity() {
         btnBridgesManual = findViewById(R.id.btnBridgesManual)
         btnUpdate = findViewById(R.id.btnUpdate)
         btnStartStop = findViewById(R.id.btnStartStop)
+        txtTunnelStatus = findViewById(R.id.txtTunnelStatus)
+        btnTunnelApps = findViewById(R.id.btnTunnelApps)
+        btnTunnelToggle = findViewById(R.id.btnTunnelToggle)
 
         txtVersion.text = currentVersionLabel()
         TorManager.computePtAvailability(this)
@@ -141,6 +151,18 @@ class MainActivity : AppCompatActivity() {
 
         btnUpdate.setOnClickListener { checkForUpdates(manual = true) }
 
+        // ---------------- per-app VPN tunnel ----------------
+        btnTunnelApps.setOnClickListener {
+            startActivity(Intent(this, AppPickerActivity::class.java))
+        }
+        btnTunnelToggle.setOnClickListener {
+            if (TunnelVpnService.isOn) {
+                TunnelVpnService.stop(this)
+            } else {
+                startTunnel()
+            }
+        }
+
         requestNotificationPermissionIfNeeded()
 
         // silent update check on every launch; the dialog appears only when
@@ -175,6 +197,38 @@ class MainActivity : AppCompatActivity() {
         val i = Intent(this, TorProxyService::class.java)
             .setAction(TorProxyService.ACTION_STOP)
         startService(i)
+    }
+
+    // ---------------------------------------------------------------- tunnel
+
+    private fun startTunnel() {
+        try {
+            val consent = VpnService.prepare(this)
+            if (consent != null) {
+                @Suppress("DEPRECATION")
+                startActivityForResult(consent, REQ_VPN)
+            } else {
+                TunnelVpnService.start(this)
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, R.string.tunnel_vpn_denied, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_VPN) {
+            if (resultCode == RESULT_OK) {
+                TunnelVpnService.start(this)
+            } else {
+                Toast.makeText(this, R.string.tunnel_vpn_denied, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    companion object {
+        private const val REQ_VPN = 42
     }
 
     // ---------------------------------------------------------------- bridges dialog
@@ -359,10 +413,45 @@ class MainActivity : AppCompatActivity() {
             txtError.text = getString(R.string.error_prefix, st.error)
         }
 
+        renderTunnel()
+
         val locale = resources.configuration.locales[0]
         val langName = locale.displayLanguage
             .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
         txtLanguage.text = getString(R.string.language, langName)
+    }
+
+    private fun renderTunnel() {
+        when (TunnelState.phase) {
+            TunnelState.Phase.OFF -> {
+                txtTunnelStatus.text = getString(R.string.tunnel_status_off)
+                txtTunnelStatus.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+                btnTunnelToggle.text = getString(R.string.btn_tunnel_on)
+                btnTunnelToggle.isEnabled = true
+            }
+            TunnelState.Phase.STARTING -> {
+                txtTunnelStatus.text = getString(R.string.tunnel_status_starting)
+                txtTunnelStatus.setTextColor(ContextCompat.getColor(this, R.color.yellow))
+                btnTunnelToggle.text = getString(R.string.btn_tunnel_off)
+                btnTunnelToggle.isEnabled = true
+            }
+            TunnelState.Phase.ON -> {
+                txtTunnelStatus.text = getString(R.string.tunnel_status_on)
+                txtTunnelStatus.setTextColor(ContextCompat.getColor(this, R.color.green))
+                btnTunnelToggle.text = getString(R.string.btn_tunnel_off)
+                btnTunnelToggle.isEnabled = true
+            }
+            TunnelState.Phase.STOPPING -> {
+                txtTunnelStatus.text = getString(R.string.tunnel_status_stopping)
+                txtTunnelStatus.setTextColor(ContextCompat.getColor(this, R.color.yellow))
+                btnTunnelToggle.text = getString(R.string.btn_tunnel_off)
+                btnTunnelToggle.isEnabled = true
+            }
+        }
+        TunnelState.error?.let {
+            txtTunnelStatus.text = getString(R.string.tunnel_status_error, it)
+            txtTunnelStatus.setTextColor(ContextCompat.getColor(this, R.color.red))
+        }
     }
 
     private fun requestNotificationPermissionIfNeeded() {

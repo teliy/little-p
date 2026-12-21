@@ -71,4 +71,30 @@
     <string name="notif_running">Tor is running</string>
     <string name="notif_stopping">Stopping Tor…</string>
     <string name="notif_port">SOCKS5 127.0.0.1:9050</string>
+
+    <string name="section_tunnel">VPN TUNNEL (PER-APP)</string>
+    <string name="tunnel_status_off">Tunnel: off</string>
+    <string name="tunnel_status_starting">Tunnel: starting…</string>
+    <string name="tunnel_status_on">Tunnel: active — selected apps go through Tor</string>
+    <string name="tunnel_status_stopping">Tunnel: stopping…</string>
+    <string name="tunnel_status_error">Tunnel error: %1$s</string>
+    <string name="tunnel_hint">Android VPN: the traffic of the selected apps is routed through the Tor SOCKS proxy.</string>
+    <string name="btn_tunnel_apps">Choose apps</string>
+    <string name="btn_tunnel_on">Turn on tunnel</string>
+    <string name="btn_tunnel_off">Turn off tunnel</string>
+    <string name="tunnel_vpn_denied">VPN permission denied — the tunnel is not enabled</string>
+    <string name="tunnel_toast_saved">App list saved — tunnel reloaded</string>
+
+    <string name="picker_title">Apps for the tunnel</string>
+    <string name="picker_switch_label">Exclude mode</string>
+    <string name="picker_mode_exclude">Exclude the selected apps: everything else goes through Tor</string>
+    <string name="picker_mode_include">Only the selected apps go through Tor</string>
+    <string name="picker_search_hint">Search apps…</string>
+    <string name="picker_selected">Selected: %1$d</string>
+    <string name="picker_empty">No apps found</string>
+    <string name="picker_save">Save</string>
+
+    <string name="notif_channel_tunnel">VPN tunnel status</string>
+    <string name="notif_tunnel_starting">Starting VPN tunnel…</string>
+    <string name="notif_tunnel_on">VPN tunnel active — traffic goes through Tor</string>
 </resources>

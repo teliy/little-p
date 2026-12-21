@@ -43,6 +43,21 @@
                 android:value="tor_socks_proxy" />
         </service>
 
+        <!-- Per-app VPN tunnel: routes selected apps through the Tor SOCKS proxy -->
+        <service
+            android:name=".tunnel.TunnelVpnService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="per_app_tor_vpn" />
+        </service>
+
+        <activity
+            android:name=".tunnel.AppPickerActivity"
+            android:exported="false" />
+
         <!-- Shares the downloaded update APK with the system package installer -->
         <provider
             android:name="androidx.core.content.FileProvider"
