@@ -117,6 +117,12 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var commandServer: CommandServer? = null
     private var tunFd: ParcelFileDescriptor? = null
+    /** sing-box writes its per-connection log here; the tailer surfaces
+     *  ERROR/WARN lines in the journal so device problems are visible. */
+    private val singBoxLogPath: String by lazy { File(filesDir, "tunnel_log.txt").absolutePath }
+    /** Number of log lines already pushed to the journal (reset on rotation). */
+    private var logTailOffset: Long = 0
+    private var logTailThread: Thread? = null
     private val setupLock = Any()
     private var setupDone = false
     private var netCallback: ConnectivityManager.NetworkCallback? = null
