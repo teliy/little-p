@@ -88,6 +88,7 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         private const val LOG_MAX_BYTES = 2L * 1024 * 1024
         private const val LOG_KEEP_BYTES = 512L * 1024
         private const val LOG_POLL_MS = 5000L
+        private const val LOG_DEDUP_MS = 30_000L
 
         val state = TunnelState
 
@@ -123,6 +124,7 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     /** Number of log lines already pushed to the journal (reset on rotation). */
     private var logTailOffset: Long = 0
     private var logTailThread: Thread? = null
+    private val recentLogKeys = HashMap<String, Long>()
     private val setupLock = Any()
     private var setupDone = false
     private var netCallback: ConnectivityManager.NetworkCallback? = null
@@ -494,6 +496,7 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             listener.updateDefaultInterface(name, idx, false, false)
         } catch (e: Exception) {
             Log.w(TAG, "pushDefaultInterface: ${e.message}")
+            logOnce("interfaces", "pushDefaultInterface failed: ${e.message}")
         }
     }
 
@@ -547,6 +550,9 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             }
         } catch (e: Exception) {
             Log.w(TAG, "getInterfaces: ${e.message}")
+            // Surface it in the journal: an empty interface list makes every
+            // sing-box dial fail with "no available network interface".
+            logOnce("interfaces", "getInterfaces failed: ${e.message}")
         }
         return NetworkInterfaceIteratorImpl(result)
     }
@@ -601,7 +607,6 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     private fun startLogTailer() {
         stopLogTailer()
         val t = Thread {
-            var lastLogged: String? = null
             while (!stopping.get()) {
                 try {
                     val f = File(singBoxLogPath)
@@ -611,10 +616,7 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                             val isErr = line.contains(" ERROR ")
                             val isWarn = line.contains(" WARN ")
                             if (!isErr && !isWarn) continue
-                            // avoid journal spam: identical repeated errors are logged once
-                            if (line == lastLogged) continue
-                            lastLogged = line
-                            if (isErr) LogJournal.e("tunnel", line.trim()) else LogJournal.w("tunnel", line.trim())
+                            logDeduped(line, isErr)
                         }
                     }
                 } catch (e: Exception) {
@@ -630,6 +632,40 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         }.apply { isDaemon = true; name = "tunnel-log-tailer" }
         logTailThread = t
         t.start()
+    }
+
+    /**
+     * Journaling throttle: sing-box can emit the same error many times per
+     * second (e.g. one per failed DNS exchange). The per-connection id and
+     * the timestamp are stripped, and a repeated normalized message is
+     * journaled at most once per 30 seconds.
+     */
+    private fun logDeduped(line: String, isError: Boolean) {
+        val norm = line.trim()
+            .replace(Regex("^\\+\\d{4} \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2} "), "")
+            .replace(Regex("\\[\\d+ \\d+ms\\]"), "")
+        val now = System.currentTimeMillis()
+        val last: Long
+        synchronized(recentLogKeys) {
+            last = recentLogKeys[norm] ?: 0
+            if (recentLogKeys.size > 128) recentLogKeys.clear()
+            recentLogKeys[norm] = now
+        }
+        if (now - last < LOG_DEDUP_MS) return
+        if (isError) LogJournal.e("tunnel", norm) else LogJournal.w("tunnel", norm)
+    }
+
+    /** Like logDeduped but for one-off internal messages (no id/timestamp). */
+    private fun logOnce(tag: String, message: String) {
+        val now = System.currentTimeMillis()
+        val last: Long
+        synchronized(recentLogKeys) {
+            last = recentLogKeys[message] ?: 0
+            if (recentLogKeys.size > 128) recentLogKeys.clear()
+            recentLogKeys[message] = now
+        }
+        if (now - last < LOG_DEDUP_MS) return
+        LogJournal.w(tag, message)
     }
 
     private fun stopLogTailer() {
