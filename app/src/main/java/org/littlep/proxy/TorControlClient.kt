@@ -33,8 +33,8 @@ class TorControlClient(private val host: String, private val port: Int) {
             val s = Socket()
             s.connect(InetSocketAddress(host, port), 2000)
             socket = s
-            reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.ISO_8859_1))
-            writer = OutputStreamWriter(s.getOutputStream(), Charsets.ISO_8859_1)
+            reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
+            writer = OutputStreamWriter(s.getOutputStream(), Charsets.UTF_8)
 
             val cookie = cookieFile.readBytes().joinToString("") { "%02X".format(it) }
             val auth = command("AUTHENTICATE $cookie")
@@ -89,6 +89,11 @@ class TorControlClient(private val host: String, private val port: Int) {
         if (closed) return emptyList()
         val w = writer ?: return emptyList()
         return try {
+            // Only one command can be in flight (this monitor). Any reply that
+            // is already queued now is a late leftover of an earlier command
+            // that timed out — drop it, otherwise the next command would read
+            // a stale reply and desynchronize GETINFO results.
+            synchronized(replies) { replies.clear() }
             w.write(raw.replace('\n', ' ') + "\r\n")
             w.flush()
             synchronized(replies) {

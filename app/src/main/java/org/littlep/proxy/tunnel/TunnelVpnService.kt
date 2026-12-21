@@ -51,6 +51,7 @@ import java.io.File
 import java.net.InetAddress
 import java.net.NetworkInterface as JavaNetworkInterface
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * UI-visible tunnel state — polled by MainActivity exactly like TorManager.state.
@@ -117,6 +118,15 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     private var ifaceListener: InterfaceUpdateListener? = null
     private val stopping = AtomicBoolean(false)
+    /**
+     * Bumped on every stop: the in-flight start thread checks it before
+     * installing the server / finishing setup, so a stop during STARTING
+     * can never leave a dangling VPN interface behind.
+     */
+    private val tunnelGen = AtomicLong(0)
+    /** Generation captured by the start thread right before startOrReloadService —
+     *  openTun() compares it against tunnelGen to detect a concurrent stop. */
+    @Volatile private var openTunGen: Long = -1
 
     override fun onCreate() {
         super.onCreate()
@@ -160,6 +170,7 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         state.error = null
         updateNotification()
 
+        val myGen = tunnelGen.incrementAndGet()
         Thread {
             try {
                 setupOnce()
@@ -172,14 +183,26 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     runCatching { server.close() }
                     throw e
                 }
+
+                // A stop happened while we were setting up — abort before the
+                // server starts accepting connections and openTun() creates a
+                // VPN interface nobody will ever close.
+                if (myGen != tunnelGen.get() || stopping.get()) {
+                    runCatching { server.close() }
+                    return@Thread
+                }
+
                 commandServer = server
+                openTunGen = myGen
                 server.startOrReloadService(TunnelConfig.build(), buildOverrideOptions())
 
                 state.phase = TunnelState.Phase.ON
                 updateNotification()
             } catch (e: Exception) {
                 Log.e(TAG, "tunnel start failed", e)
-                state.error = e.message ?: e.javaClass.simpleName
+                if (myGen == tunnelGen.get()) {
+                    state.error = e.message ?: e.javaClass.simpleName
+                }
                 stopTunnel()
             }
         }.start()
@@ -190,6 +213,9 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     // ---------------------------------------------------------------- lifecycle
 
     fun stopTunnel() {
+        // Bump first so the in-flight start thread (if any) sees the abort
+        // and never installs a new commandServer / VPN fd afterwards.
+        tunnelGen.incrementAndGet()
         if (!stopping.compareAndSet(false, true)) return
         state.phase = TunnelState.Phase.STOPPING
         updateNotification()
@@ -380,6 +406,16 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
         val pfd = builder.establish()
             ?: error("android: the application is not prepared or is revoked")
+
+        // The tunnel may have been stopped while establish() was running:
+        // leaving the TUN alive would black-hole the traffic of the selected
+        // apps with no service behind it. The generation check covers the
+        // whole stop sequence (stopTunnel bumps the counter first).
+        if (openTunGen != tunnelGen.get()) {
+            runCatching { pfd.close() }
+            error("android: tunnel was stopped during openTun")
+        }
+
         runCatching { tunFd?.close() }
         tunFd = pfd
         return pfd.fd

@@ -48,7 +48,7 @@ cd .sing-box-build
 # reduced tag set: only gvisor (tun stack) is required; quic/wireguard/tailscale/
 # openvpn/utls/clash_api are not used by little-p.
 gomobile bind -v -o libbox.aar \
-  -target "android/arm64,android/arm,android/amd64" \
+  -target "android/arm64,android/arm,android/amd64,android/386" \
   -androidapi 24 \
   -javapkg=io.nekohasekai \
   -libname=box \

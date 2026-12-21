@@ -176,9 +176,36 @@ object Updater {
         }
     }
 
+    /** Clears the pending-download state (called after the install was offered). */
+    fun clearPending() {
+        pendingDownloadId = -1L
+        pendingFile = null
+    }
+
+    /**
+     * Checks a pending finished download: if it succeeded, opens the installer
+     * once and clears the state. Safe to call repeatedly (e.g. from onStart) —
+     * it is a no-op while nothing is pending. This covers the case when the
+     * download finished while the app was in the background.
+     */
+    fun consumePendingInstall(context: Context) {
+        val id = pendingDownloadId
+        if (id <= 0) return
+        if (isDownloadOk(context, id)) {
+            promptInstall(context)
+        } else {
+            clearPending()
+        }
+    }
+
     /** Opens the downloaded APK with the system installer (needs FileProvider). */
     fun promptInstall(context: Context) {
         val file = pendingFile ?: return
+        clearPending()
+        installApk(context, file)
+    }
+
+    private fun installApk(context: Context, file: File) {
         if (!file.exists()) return
         try {
             val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)

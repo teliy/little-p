@@ -70,6 +70,12 @@ android {
         abortOnError = false
     }
 
+    testOptions {
+        // pure JVM tests (bridge parser, speed formatter) must not trip on
+        // android.jar stubs when the TorManager class is loaded
+        unitTests.isReturnDefaultValues = true
+    }
+
     packaging {
         // Extract native libraries to disk so we can exec() them:
         //   libtor.so and libsnowflake-client.so live in nativeLibraryDir
@@ -87,6 +93,7 @@ kotlin {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.core:core-ktx:1.13.1")
 

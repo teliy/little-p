@@ -13,6 +13,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.HttpsURLConnection
 
 /**
@@ -76,28 +77,37 @@ object TorManager {
     @Volatile private var stopping = false
     /** Abort flag for the start sequence (checked between every step). */
     @Volatile private var stopRequested = false
-    /** Bumped on every stop(); lets relaunch() notice that the user intervened. */
-    @Volatile private var generation = 0
+    /**
+     * Bumped on every start() / stop() / relaunch(). Every start sequence
+     * captures it and bails out as soon as it changes — this makes
+     * stop→start and relaunch-during-STARTING safe (no zombie kills of a
+     * freshly started tor, no duplicate control connections).
+     */
+    private val generation = AtomicLong(0)
+    private fun gen(): Long = generation.get()
 
     @Volatile private var lastRx = 0L
     @Volatile private var lastTx = 0L
+    @Volatile private var haveTrafficSample = false
 
     val isRunning: Boolean get() = running
 
     // ---------------------------------------------------------------- start
 
     fun start(context: Context) {
+        val myGen: Long
         synchronized(lifecycleLock) {
             appContext = context.applicationContext
             if (running) return
             running = true
             stopping = false
             stopRequested = false
+            myGen = generation.incrementAndGet()
             resetState()
             state.phase = Phase.STARTING
             state.error = null
         }
-        executor.execute { runTor(context.applicationContext) }
+        executor.execute { runTor(context.applicationContext, myGen) }
     }
 
     private fun resetState() {
@@ -110,8 +120,11 @@ object TorManager {
         state.checking = false
     }
 
-    private fun runTor(context: Context) {
+    private fun runTor(context: Context, myGen: Long) {
         try {
+            // A stop()/relaunch() may have bumped the generation while we were
+            // queued on the executor — do not even start then.
+            if (myGen != gen() || stopRequested) return
             val nativeDir = context.applicationInfo.nativeLibraryDir
             val torBin = File(nativeDir, "libtor.so")
 
@@ -136,10 +149,10 @@ object TorManager {
                 .directory(context.filesDir)
 
             val proc: Process? = synchronized(lifecycleLock) {
-                // the user pressed Stop while we were preparing — do not spawn
-                if (stopRequested) null else pb.start().also { process = it }
+                // the user pressed Stop / a relaunch happened while we were preparing
+                if (stopRequested || myGen != gen()) null else pb.start().also { process = it }
             }
-            if (proc == null || stopRequested) {
+            if (proc == null || stopRequested || myGen != gen()) {
                 stopInternal(markStopped = true)
                 return
             }
@@ -155,7 +168,7 @@ object TorManager {
                 start()
             }
 
-            connectControl(dataDir)
+            connectControl(dataDir, myGen)
         } catch (e: Exception) {
             state.error = e.message ?: e.javaClass.simpleName
             stopInternal(markStopped = true)
@@ -164,24 +177,29 @@ object TorManager {
 
     // ---------------------------------------------------------------- control
 
-    private fun connectControl(dataDir: File) {
+    private fun connectControl(dataDir: File, myGen: Long) {
         val cookie = File(dataDir, "control_auth_cookie")
         // tor may need a while to open the control listener (snowflake can be slow)
         var attempt = 0
-        while (attempt < 120 && !stopRequested) {
+        while (attempt < 120 && !stopRequested && myGen == gen()) {
             attempt++
             if (cookie.exists()) {
                 val c = TorControlClient(CONTROL_HOST, CONTROL_PORT)
                 if (c.connect(cookie)) {
-                    if (stopRequested) {
+                    // A stop()/relaunch() may have happened between connect() and now:
+                    // do NOT install a stale connection onto the new lifecycle.
+                    if (stopRequested || myGen != gen()) {
                         try { c.close() } catch (e: Exception) { }
                         return
                     }
                     control = c
-                    c.eventListener = { handleControlEvent(it) }
+                    c.eventListener = { line -> handleControlEvent(line) }
                     c.onDisconnected = {
-                        if (!stopping && running) {
-                            executor.execute {
+                        executor.execute {
+                            // Kill only when THIS connection is still the live one and
+                            // belongs to the current generation — otherwise a dying
+                            // old connection during a relaunch would stop the new tor.
+                            if (control === c && myGen == gen() && !stopRequested && !stopping && running) {
                                 stopInternal(markStopped = true, reason = "control connection lost")
                             }
                         }
@@ -201,7 +219,7 @@ object TorManager {
                 return
             }
         }
-        if (stopRequested) return
+        if (stopRequested || myGen != gen()) return
         state.error = "Control port not reachable"
         stopInternal(markStopped = true)
     }
@@ -219,6 +237,32 @@ object TorManager {
         }
     }
 
+    /** Reads `KEY=value` from a control line, handling quoted values correctly:
+     *  Tor control-spec sends values with spaces as quoted strings
+     *  (e.g. SUMMARY="Loading directory information"), so a naive split(' ')
+     *  would truncate them. */
+    private fun controlValue(line: String, key: String): String? {
+        val idx = line.indexOf("$key=")
+        if (idx < 0) return null
+        val rest = line.substring(idx + key.length + 1)
+        if (rest.startsWith("\"")) {
+            val sb = StringBuilder()
+            var i = 1
+            while (i < rest.length) {
+                val ch = rest[i]
+                if (ch == '\\' && i + 1 < rest.length) {
+                    sb.append(rest[i + 1]); i += 2
+                } else if (ch == '"') {
+                    break
+                } else {
+                    sb.append(ch); i++
+                }
+            }
+            return sb.toString()
+        }
+        return rest.substringBefore(' ').ifEmpty { null }
+    }
+
     private fun handleControlEvent(line: String) {
         if (!line.contains("STATUS_CLIENT")) return
         if (line.contains("BOOTSTRAP")) {
@@ -232,7 +276,7 @@ object TorManager {
                             }
                         }
                     p.startsWith("SUMMARY=") ->
-                        state.bootstrapSummary = p.substringAfter('=')
+                        state.bootstrapSummary = controlValue(line, "SUMMARY") ?: p.substringAfter('=')
                 }
             }
         } else if (line.contains("CIRCUIT_ESTABLISHED")) {
@@ -252,16 +296,20 @@ object TorManager {
         stopStats()
         lastRx = 0
         lastTx = 0
+        haveTrafficSample = false
         val se = Executors.newSingleThreadScheduledExecutor()
         statsExecutor = se
         se.scheduleAtFixedRate({
             val c = control ?: return@scheduleAtFixedRate
             val rx = c.getInfo("traffic/read")?.trim()?.toLongOrNull() ?: return@scheduleAtFixedRate
             val tx = c.getInfo("traffic/written")?.trim()?.toLongOrNull() ?: return@scheduleAtFixedRate
-            if (lastRx > 0 || lastTx > 0) {
+            if (haveTrafficSample) {
+                // tor may reset its counters on restart — clamp to zero,
+                // never show a negative speed
                 state.rxSpeed = (rx - lastRx).coerceAtLeast(0)
                 state.txSpeed = (tx - lastTx).coerceAtLeast(0)
             }
+            haveTrafficSample = true
             lastRx = rx
             lastTx = tx
         }, 1, 1, TimeUnit.SECONDS)
@@ -345,7 +393,9 @@ object TorManager {
             } catch (e: Exception) {
                 // keep ok=false
             }
-            if (ok && running) {
+            // Relaunch only when tor is fully RUNNING: restarting during
+            // STARTING would race with the in-flight start sequence.
+            if (ok && state.phase == Phase.RUNNING) {
                 relaunch(ctx)
             } else {
                 state.bridgeCount = loadBridges(ctx).size
@@ -550,7 +600,7 @@ object TorManager {
                 bridgesManualFile(ctx).writeText(lines.joinToString("\n"))
             }
             state.bridgeCount = loadBridges(ctx).size
-            if (running) {
+            if (state.phase == Phase.RUNNING) {
                 relaunch(ctx)
             } else {
                 computePtAvailability(ctx)
@@ -627,24 +677,28 @@ object TorManager {
     /** stop → start with a fresh torrc (used after the bridge list changes). */
     private fun relaunch(context: Context) {
         executor.execute {
-            val gen = generation
-            stopInternal(markStopped = false)
-            state.phase = Phase.STOPPING
+            // Take over the lifecycle: bump the generation so any in-flight
+            // start sequence and the OLD control connection abort cleanly.
+            val myGen = generation.incrementAndGet()
+            synchronized(lifecycleLock) {
+                stopInternal(markStopped = false)
+                state.phase = Phase.STOPPING
+            }
             try { Thread.sleep(800) } catch (e: InterruptedException) { }
-            if (gen != generation || stopRequested) {
+            if (myGen != gen() || stopRequested) {
                 // the user pressed Stop while we were restarting — honour it
                 stopInternal(markStopped = true)
                 return@execute
             }
             synchronized(lifecycleLock) {
-                running = false
+                running = true
                 stopping = false
                 stopRequested = false
                 resetState()
                 state.phase = Phase.STARTING
                 state.error = null
             }
-            runTor(context)
+            runTor(context, myGen)
         }
     }
 
@@ -657,7 +711,7 @@ object TorManager {
      * never stays half-started.
      */
     fun stop() {
-        generation++
+        generation.incrementAndGet()
         stopRequested = true
         stopping = true
         state.phase = Phase.STOPPING

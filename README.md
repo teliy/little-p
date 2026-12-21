@@ -83,7 +83,10 @@ Android допускает только один активный VPN на ус�
   артефакта `info.guardianproject:tor-android:0.4.9.5`.
 - `libsnowflake-client.so` и `libobfs4proxy.so` (обслуживает obfs4 и meek_lite)
   собираются скриптом [`scripts/build-transports.sh`](scripts/build-transports.sh)
-  через Go module proxy. В CI это делается автоматически для всех ABI.
+  через Go module proxy. В CI это делается автоматически для всех ABI
+  (arm64-v8a, armeabi-v7a, x86_64; x86 — для obfs4proxy; снежинка для x86
+  пропускается без NDK).
+- Движок VPN-туннеля `libbox.aar` собирается для тех же четырёх ABI.
 - Бинарники упаковываются в `jniLibs` и распаковываются на устройстве
   (`useLegacyPackaging = true`) — tor и транспорты запускаются из
   `nativeLibraryDir`, это разрешённый на Android способ запускать бинарники.
@@ -173,7 +176,12 @@ curl --socks5-hostname 127.0.0.1:9050 https://check.torproject.org/api/ip
   («Мои мосты»). Если bridges.torproject.org заблокирован, получи obfs4-мосты
   у @GetBridgesBot в Telegram или по почте bridges@torproject.org.
 - `bridges.txt` и сгенерированный `torrc` лежат в приватной папке приложения.
-- Проверка выходного узла делает запрос к `ip-api.com` уже **через tor**.
+- Проверка выходного узла делает запрос к `ip-api.com` уже **через tor**
+  (у бесплатного ip-api есть лимит запросов с общего exit-IP — редкие
+  «не удалось проверить» могут быть лимитом, а не проблемой tor).
+- Tor SOCKS5 не переносит UDP: в VPN-туннеле не-DNS UDP (QUIC, WebRTC, NTP)
+  явно блокируется — приложения откатываются на TCP. Голосовые звонки и
+  игры, требующие UDP, через туннель работать не будут.
 
 ## Структура репозитория
 

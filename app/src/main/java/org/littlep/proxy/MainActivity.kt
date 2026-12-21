@@ -81,6 +81,7 @@ class MainActivity : AppCompatActivity() {
                 if (Updater.isDownloadOk(this@MainActivity, id)) {
                     Updater.promptInstall(this@MainActivity)
                 } else {
+                    Updater.clearPending()
                     Toast.makeText(this@MainActivity, R.string.update_install_error, Toast.LENGTH_LONG).show()
                 }
             }
@@ -181,8 +182,11 @@ class MainActivity : AppCompatActivity() {
         ContextCompat.registerReceiver(
             this, downloadReceiver,
             IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
-            ContextCompat.RECEIVER_EXPORTED
+            ContextCompat.RECEIVER_NOT_EXPORTED
         )
+        // A download may have finished while the app was in the background —
+        // offer the install right away.
+        Updater.consumePendingInstall(this)
     }
 
     override fun onStop() {
@@ -478,7 +482,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Minutes since the last bootstrap progress change (0 while not bootstrapping slowly). */
     private fun bootstrapStallMinutes(st: TorManager.State): Long {
-        if (st.phase != TorManager.Phase.RUNNING || st.bootstrapPercent !in 1..49) return 0
+        if (st.phase != TorManager.Phase.RUNNING || st.bootstrapPercent !in 1..99) return 0
         return (System.currentTimeMillis() - st.bootstrapChangedAt) / 60_000
     }
 

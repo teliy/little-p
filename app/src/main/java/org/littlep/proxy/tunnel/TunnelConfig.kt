@@ -8,7 +8,8 @@ import org.littlep.proxy.TorManager
  * Builds the sing-box configuration used by the per-app VPN tunnel.
  *
  * Flow: TUN -> (hijack DNS -> DNS-over-TCP through Tor) / (TCP through Tor
- * SOCKS5 127.0.0.1:9050). LAN traffic stays direct; everything else is routed
+ * SOCKS5 127.0.0.1:9050). LAN traffic stays direct; non-DNS UDP is rejected
+ * explicitly (Tor SOCKS5 has no UDP support), everything else is routed
  * through the local Tor daemon, which itself connects via the configured
  * bridges (snowflake / obfs4).
  */
@@ -60,8 +61,14 @@ object TunnelConfig {
         val lanRule = JSONObject()
             .put("ip_is_private", true)
             .put("outbound", "direct-out")
+        // Tor's SOCKS5 carries TCP only: any other UDP (QUIC, WebRTC, NTP…)
+        // would die inside the socks outbound with opaque errors. Reject it
+        // explicitly so clients see a clean failure and fall back to TCP.
+        val udpRule = JSONObject()
+            .put("network", "udp")
+            .put("action", "reject")
         val route = JSONObject()
-            .put("rules", JSONArray().put(dnsRule).put(lanRule))
+            .put("rules", JSONArray().put(dnsRule).put(lanRule).put(udpRule))
             .put("final", "tor-out")
             .put("auto_detect_interface", true)
         root.put("route", route)
