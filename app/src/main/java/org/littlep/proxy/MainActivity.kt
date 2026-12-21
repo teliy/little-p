@@ -226,6 +226,12 @@ class MainActivity : AppCompatActivity() {
 
         // Live journal updates while the log tab is on screen.
         LogJournal.listener = { renderLog() }
+        // a previous run may have died with an uncaught exception — the
+        // in-memory journal is lost, so re-show the saved stack trace here
+        CrashGuard.consumePending(this)?.let { trace ->
+            LogJournal.e("crash", trace)
+            selectTab(R.id.btnTabLog)
+        }
         if (showLog) renderLog()
     }
 
