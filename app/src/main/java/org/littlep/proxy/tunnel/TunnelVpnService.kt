@@ -43,6 +43,7 @@ import io.nekohasekai.libbox.Notification as BoxNotification
 import io.nekohasekai.libbox.NetworkInterface as LibboxNetworkInterface
 import io.nekohasekai.libbox.PlatformUser
 import io.nekohasekai.libbox.ShellSession
+import org.littlep.proxy.LogJournal
 import org.littlep.proxy.MainActivity
 import org.littlep.proxy.R
 import org.littlep.proxy.TorManager
