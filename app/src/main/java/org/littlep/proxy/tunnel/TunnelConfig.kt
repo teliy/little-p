@@ -34,12 +34,16 @@ object TunnelConfig {
         // through SOCKS5), so no public resolver port can block it. DNS-over-TCP
         // to 1.1.1.1 was unreliable here: many tor exits reject TCP port 53, and
         // each failed lookup silently killed the tunnelled apps' name resolution.
+        // No detour on purpose: sing-box 1.14 rejects a detour to a plain
+        // direct outbound ("makes no sense"), and a bare DNS server dials
+        // straight out of the app process — for 127.0.0.1 that is exactly
+        // what we need (loopback to the local tor DNS listener; little-p
+        // itself is excluded from the VPN, so there is no routing loop).
         val dnsServer = JSONObject()
             .put("type", "udp")
             .put("tag", "dns-tor")
             .put("server", "127.0.0.1")
             .put("server_port", TorManager.DNS_PORT)
-            .put("detour", "direct-out")
         val dns = JSONObject()
             .put("servers", JSONArray().put(dnsServer))
             .put("final", "dns-tor")
