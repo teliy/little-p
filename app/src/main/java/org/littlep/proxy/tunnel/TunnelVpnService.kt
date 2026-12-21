@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -36,8 +37,8 @@ import io.nekohasekai.libbox.WIFIState
 import io.nekohasekai.libbox.BridgeOptions
 import io.nekohasekai.libbox.BridgeSession
 import io.nekohasekai.libbox.ConnectionOwner
-import io.nekohasekai.libbox.InterfaceUpdateListenerRef
-import io.nekohasekai.libbox.NeighborUpdateListenerRef
+import io.nekohasekai.libbox.InterfaceUpdateListener
+import io.nekohasekai.libbox.NeighborUpdateListener
 import io.nekohasekai.libbox.Notification as BoxNotification
 import io.nekohasekai.libbox.NetworkInterface as LibboxNetworkInterface
 import io.nekohasekai.libbox.PlatformUser
@@ -83,7 +84,7 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         private const val CHANNEL_ID = "tunnel_status"
         private const val NOTIFICATION_ID = 2
 
-        val state = TunnelState()
+        val state = TunnelState
 
         @Volatile private var instance: TunnelVpnService? = null
 
@@ -114,7 +115,7 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     private val setupLock = Any()
     private var setupDone = false
     private var netCallback: ConnectivityManager.NetworkCallback? = null
-    private var ifaceListener: InterfaceUpdateListenerRef? = null
+    private var ifaceListener: InterfaceUpdateListener? = null
     private val stopping = AtomicBoolean(false)
 
     override fun onCreate() {
@@ -129,7 +130,7 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         )
     }
 
-    override fun onBind(intent: Intent?): IBinder = super.onBind(intent)
+    override fun onBind(intent: Intent?): IBinder? = super.onBind(intent)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
@@ -301,12 +302,12 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         val it4 = options.inet4Address
         while (it4.hasNext()) {
             val p = it4.next()
-            builder.addAddress(p.address, p.prefix)
+            builder.addAddress(p.address(), p.prefix())
         }
         val it6 = options.inet6Address
         while (it6.hasNext()) {
             val p = it6.next()
-            builder.addAddress(p.address, p.prefix)
+            builder.addAddress(p.address(), p.prefix())
         }
 
         if (options.autoRoute) {
@@ -348,12 +349,12 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 val rr4 = options.inet4RouteRange
                 while (rr4.hasNext()) {
                     val p = rr4.next()
-                    builder.addRoute(p.address, p.prefix)
+                    builder.addRoute(p.address(), p.prefix())
                 }
                 val rr6 = options.inet6RouteRange
                 while (rr6.hasNext()) {
                     val p = rr6.next()
-                    builder.addRoute(p.address, p.prefix)
+                    builder.addRoute(p.address(), p.prefix())
                 }
             }
 
@@ -393,7 +394,7 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     // ---------------------------------------------------------------- default interface monitor
 
     @Synchronized
-    override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListenerRef?) {
+    override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
         ifaceListener = listener
         val cm = getSystemService(ConnectivityManager::class.java)
         val cb = object : ConnectivityManager.NetworkCallback() {
@@ -429,7 +430,7 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     @Synchronized
-    override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListenerRef?) {
+    override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
         ifaceListener = null
         netCallback?.let { cb ->
             try {
@@ -437,7 +438,7 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             } catch (e: Exception) { }
         }
         netCallback = null
-        listener?.close()
+        // nothing else to release on the Java side — Go releases its proxy itself
     }
 
     // ---------------------------------------------------------------- interfaces list
@@ -501,8 +502,8 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     override fun clearDNSCache() {}
     override fun sendNotification(notification: BoxNotification?) { }
     override fun cancelNotification(identifier: String?, typeID: Int) { }
-    override fun startNeighborMonitor(listener: NeighborUpdateListenerRef?) { }
-    override fun closeNeighborMonitor(listener: NeighborUpdateListenerRef?) { }
+    override fun startNeighborMonitor(listener: NeighborUpdateListener) { }
+    override fun closeNeighborMonitor(listener: NeighborUpdateListener) { }
     override fun registerMyInterface(name: String?) { }
     override fun usePlatformShell(): Boolean = false
     override fun checkPlatformShell() { }
