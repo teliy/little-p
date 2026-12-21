@@ -63,7 +63,8 @@ object Updater {
 
     /** Checks GitHub Releases; the callback runs on the main thread. */
     fun check(context: Context, callback: (Result) -> Unit) {
-        val installedCode = installedVersionCode(context.applicationContext)
+        val ctx = context.applicationContext
+        val installedCode = installedVersionCode(ctx)
         executor.execute {
             val result: Result = try {
                 // NOTE: /releases/latest never returns pre-releases (it 404s on
@@ -131,6 +132,14 @@ object Updater {
             } catch (e: Exception) {
                 Result.Error(e.message ?: e.javaClass.simpleName)
             }
+            when (result) {
+                is Result.UpToDate ->
+                    LogJournal.i("update", ctx.getString(R.string.log_update_up_to_date))
+                is Result.UpdateAvailable ->
+                    LogJournal.i("update", ctx.getString(R.string.log_update_available, result.info.versionName))
+                is Result.Error ->
+                    LogJournal.w("update", ctx.getString(R.string.log_update_check_failed, result.message))
+            }
             mainHandler.post { callback(result) }
         }
     }
@@ -151,8 +160,13 @@ object Updater {
                 .setDestinationInExternalFilesDir(ctx, null, "update/" + info.apkName)
             pendingFile = file
             pendingDownloadId = dm.enqueue(request)
+            LogJournal.i("update", ctx.getString(R.string.log_update_downloading, info.versionName))
             true
         } catch (e: Exception) {
+            LogJournal.w(
+                "update",
+                context.getString(R.string.log_update_download_failed)
+            )
             false
         }
     }
@@ -191,7 +205,12 @@ object Updater {
     fun consumePendingInstall(context: Context) {
         val id = pendingDownloadId
         if (id <= 0) return
-        if (isDownloadOk(context, id)) {
+        val ok = isDownloadOk(context, id)
+        LogJournal.i(
+            "update",
+            context.getString(if (ok) R.string.log_update_downloaded else R.string.log_update_download_failed)
+        )
+        if (ok) {
             promptInstall(context)
         } else {
             clearPending()

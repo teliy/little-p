@@ -98,4 +98,47 @@
     <string name="notif_channel_tunnel">Состояние VPN-туннеля</string>
     <string name="notif_tunnel_starting">Запуск VPN-туннеля…</string>
     <string name="notif_tunnel_on">VPN-туннель активен — трафик идёт через Tor</string>
+
+    <!-- tabs -->
+    <string name="tab_main">Основное</string>
+    <string name="tab_log">Журнал</string>
+
+    <!-- log tab -->
+    <string name="log_count">Событий: %1$d</string>
+    <string name="log_empty">Событий пока нет</string>
+    <string name="btn_log_clear">Очистить</string>
+
+    <!-- journal: tor -->
+    <string name="log_tor_starting">Запуск Tor</string>
+    <string name="log_tor_control_connected">Соединение с управляющим портом установлено</string>
+    <string name="log_tor_running">Tor работает (PID %1$s)</string>
+    <string name="log_tor_stopping">Остановка Tor</string>
+    <string name="log_tor_stopped">Tor остановлен</string>
+    <string name="log_tor_stopped_reason">Tor остановлен: %1$s</string>
+    <string name="log_tor_error">Ошибка Tor: %1$s</string>
+    <string name="log_bootstrap">Подключение: %1$d%% — %2$s</string>
+    <string name="log_circuit_established">Цепочка Tor построена</string>
+    <string name="log_bridges_updated">Список мостов обновлён (%1$d)</string>
+    <string name="log_bridges_failed">Не удалось получить список мостов</string>
+    <string name="log_manual_bridges">Мои мосты сохранены (%1$d)</string>
+    <string name="log_exit_ip">Выходной узел: %1$s (%2$s, %3$s)</string>
+    <string name="log_exit_check_failed">Не удалось проверить выходной узел</string>
+    <string name="log_pt_missing">В этой сборке нет плагинов-транспортов: %1$s</string>
+    <string name="reason_control_lost">потеряно управляющее соединение</string>
+    <string name="reason_control_unreachable">Управляющий порт недоступен</string>
+
+    <!-- journal: tunnel -->
+    <string name="log_tunnel_starting">Запуск VPN-туннеля</string>
+    <string name="log_tunnel_on">VPN-туннель включён</string>
+    <string name="log_tunnel_stopping">Остановка VPN-туннеля</string>
+    <string name="log_tunnel_off">VPN-туннель выключен</string>
+    <string name="log_tunnel_error">Ошибка туннеля: %1$s</string>
+
+    <!-- journal: updater -->
+    <string name="log_update_available">Доступно обновление: %1$s</string>
+    <string name="log_update_up_to_date">Обновлений нет (версия актуальна)</string>
+    <string name="log_update_check_failed">Не удалось проверить обновления: %1$s</string>
+    <string name="log_update_downloading">Загрузка обновления %1$s</string>
+    <string name="log_update_downloaded">Обновление загружено</string>
+    <string name="log_update_download_failed">Не удалось загрузить обновление</string>
 </resources>

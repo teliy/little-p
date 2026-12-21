@@ -98,4 +98,47 @@
     <string name="notif_channel_tunnel">VPN tunnel status</string>
     <string name="notif_tunnel_starting">Starting VPN tunnel…</string>
     <string name="notif_tunnel_on">VPN tunnel active — traffic goes through Tor</string>
+
+    <!-- tabs -->
+    <string name="tab_main">Main</string>
+    <string name="tab_log">Log</string>
+
+    <!-- log tab -->
+    <string name="log_count">Events: %1$d</string>
+    <string name="log_empty">No events yet</string>
+    <string name="btn_log_clear">Clear</string>
+
+    <!-- journal: tor -->
+    <string name="log_tor_starting">Starting Tor</string>
+    <string name="log_tor_control_connected">Control connection established</string>
+    <string name="log_tor_running">Tor is running (PID %1$s)</string>
+    <string name="log_tor_stopping">Stopping Tor</string>
+    <string name="log_tor_stopped">Tor stopped</string>
+    <string name="log_tor_stopped_reason">Tor stopped: %1$s</string>
+    <string name="log_tor_error">Tor error: %1$s</string>
+    <string name="log_bootstrap">Connecting: %1$d%% — %2$s</string>
+    <string name="log_circuit_established">Tor circuit established</string>
+    <string name="log_bridges_updated">Bridge list updated (%1$d)</string>
+    <string name="log_bridges_failed">Failed to fetch bridge list</string>
+    <string name="log_manual_bridges">Manual bridges saved (%1$d)</string>
+    <string name="log_exit_ip">Exit node: %1$s (%2$s, %3$s)</string>
+    <string name="log_exit_check_failed">Failed to check exit node</string>
+    <string name="log_pt_missing">Transport plugins missing from this build: %1$s</string>
+    <string name="reason_control_lost">control connection lost</string>
+    <string name="reason_control_unreachable">Control port not reachable</string>
+
+    <!-- journal: tunnel -->
+    <string name="log_tunnel_starting">Starting VPN tunnel</string>
+    <string name="log_tunnel_on">VPN tunnel is on</string>
+    <string name="log_tunnel_stopping">Stopping VPN tunnel</string>
+    <string name="log_tunnel_off">VPN tunnel is off</string>
+    <string name="log_tunnel_error">Tunnel error: %1$s</string>
+
+    <!-- journal: updater -->
+    <string name="log_update_available">Update available: %1$s</string>
+    <string name="log_update_up_to_date">No updates (version is current)</string>
+    <string name="log_update_check_failed">Update check failed: %1$s</string>
+    <string name="log_update_downloading">Downloading update %1$s</string>
+    <string name="log_update_downloaded">Update downloaded</string>
+    <string name="log_update_download_failed">Update download failed</string>
 </resources>

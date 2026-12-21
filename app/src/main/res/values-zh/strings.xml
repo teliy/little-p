@@ -98,4 +98,47 @@
     <string name="notif_channel_tunnel">VPN 通道状态</string>
     <string name="notif_tunnel_starting">正在启动 VPN 通道…</string>
     <string name="notif_tunnel_on">VPN 通道已激活 — 流量经 Tor</string>
+
+    <!-- tabs -->
+    <string name="tab_main">主界面</string>
+    <string name="tab_log">日志</string>
+
+    <!-- log tab -->
+    <string name="log_count">事件数:%1$d</string>
+    <string name="log_empty">暂无事件</string>
+    <string name="btn_log_clear">清除</string>
+
+    <!-- journal: tor -->
+    <string name="log_tor_starting">正在启动 Tor</string>
+    <string name="log_tor_control_connected">已连接控制端口</string>
+    <string name="log_tor_running">Tor 已运行 (PID %1$s)</string>
+    <string name="log_tor_stopping">正在停止 Tor</string>
+    <string name="log_tor_stopped">Tor 已停止</string>
+    <string name="log_tor_stopped_reason">Tor 已停止:%1$s</string>
+    <string name="log_tor_error">Tor 错误:%1$s</string>
+    <string name="log_bootstrap">连接中:%1$d%% — %2$s</string>
+    <string name="log_circuit_established">Tor 电路已建立</string>
+    <string name="log_bridges_updated">网桥列表已更新 (%1$d)</string>
+    <string name="log_bridges_failed">无法获取网桥列表</string>
+    <string name="log_manual_bridges">已保存手动网桥 (%1$d)</string>
+    <string name="log_exit_ip">出口节点:%1$s (%2$s, %3$s)</string>
+    <string name="log_exit_check_failed">无法检查出口节点</string>
+    <string name="log_pt_missing">此构建缺少传输插件:%1$s</string>
+    <string name="reason_control_lost">控制连接丢失</string>
+    <string name="reason_control_unreachable">控制端口不可达</string>
+
+    <!-- journal: tunnel -->
+    <string name="log_tunnel_starting">正在启动 VPN 隧道</string>
+    <string name="log_tunnel_on">VPN 隧道已开启</string>
+    <string name="log_tunnel_stopping">正在停止 VPN 隧道</string>
+    <string name="log_tunnel_off">VPN 隧道已关闭</string>
+    <string name="log_tunnel_error">隧道错误:%1$s</string>
+
+    <!-- journal: updater -->
+    <string name="log_update_available">有可用更新:%1$s</string>
+    <string name="log_update_up_to_date">无可用更新(版本最新)</string>
+    <string name="log_update_check_failed">检查更新失败:%1$s</string>
+    <string name="log_update_downloading">正在下载更新 %1$s</string>
+    <string name="log_update_downloaded">更新已下载</string>
+    <string name="log_update_download_failed">更新下载失败</string>
 </resources>

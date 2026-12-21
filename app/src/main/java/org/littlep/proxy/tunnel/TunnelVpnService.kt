@@ -169,6 +169,7 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         state.phase = TunnelState.Phase.STARTING
         state.error = null
         updateNotification()
+        LogJournal.i("tunnel", getString(R.string.log_tunnel_starting))
 
         val myGen = tunnelGen.incrementAndGet()
         Thread {
@@ -198,8 +199,13 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
                 state.phase = TunnelState.Phase.ON
                 updateNotification()
+                LogJournal.i("tunnel", getString(R.string.log_tunnel_on))
             } catch (e: Exception) {
                 Log.e(TAG, "tunnel start failed", e)
+                LogJournal.e(
+                    "tunnel",
+                    getString(R.string.log_tunnel_error, e.message ?: e.javaClass.simpleName)
+                )
                 if (myGen == tunnelGen.get()) {
                     state.error = e.message ?: e.javaClass.simpleName
                 }
@@ -219,6 +225,7 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         if (!stopping.compareAndSet(false, true)) return
         state.phase = TunnelState.Phase.STOPPING
         updateNotification()
+        LogJournal.i("tunnel", getString(R.string.log_tunnel_stopping))
 
         Thread {
             try {
@@ -237,6 +244,7 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             } finally {
                 stopping.set(false)
                 state.phase = TunnelState.Phase.OFF
+                LogJournal.i("tunnel", getString(R.string.log_tunnel_off))
                 mainHandler.post {
                     if (instance === this) instance = null
                     stopForegroundCompat()

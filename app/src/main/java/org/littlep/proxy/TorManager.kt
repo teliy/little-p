@@ -86,9 +86,29 @@ object TorManager {
     private val generation = AtomicLong(0)
     private fun gen(): Long = generation.get()
 
+    /** Journal helpers: tor events go into the shared log with the "tor" tag.
+     *  Messages are localized via appContext (set by start()); when it is not
+     *  yet available the event is silently skipped — nothing critical. */
+    private fun journal(resId: Int, vararg args: Any?) {
+        val ctx = appContext ?: return
+        LogJournal.i("tor", ctx.getString(resId, *args))
+    }
+
+    private fun journalWarn(resId: Int, vararg args: Any?) {
+        val ctx = appContext ?: return
+        LogJournal.w("tor", ctx.getString(resId, *args))
+    }
+
+    private fun journalErr(resId: Int, vararg args: Any?) {
+        val ctx = appContext ?: return
+        LogJournal.e("tor", ctx.getString(resId, *args))
+    }
+
     @Volatile private var lastRx = 0L
     @Volatile private var lastTx = 0L
     @Volatile private var haveTrafficSample = false
+    /** Last bootstrap percent that was written to the journal (dedupe). */
+    @Volatile private var lastLoggedPercent = -1
 
     val isRunning: Boolean get() = running
 
@@ -107,11 +127,13 @@ object TorManager {
             state.phase = Phase.STARTING
             state.error = null
         }
+        journal(R.string.log_tor_starting)
         executor.execute { runTor(context.applicationContext, myGen) }
     }
 
     private fun resetState() {
         state.bootstrapPercent = 0
+        lastLoggedPercent = -1
         state.bootstrapSummary = null
         state.bootstrapChangedAt = System.currentTimeMillis()
         state.pid = null
@@ -171,6 +193,7 @@ object TorManager {
             connectControl(dataDir, myGen)
         } catch (e: Exception) {
             state.error = e.message ?: e.javaClass.simpleName
+            journalErr(R.string.log_tor_error, state.error)
             stopInternal(markStopped = true)
         }
     }
@@ -193,6 +216,7 @@ object TorManager {
                         return
                     }
                     control = c
+                    journal(R.string.log_tor_control_connected)
                     c.eventListener = { line -> handleControlEvent(line) }
                     c.onDisconnected = {
                         executor.execute {
@@ -200,13 +224,18 @@ object TorManager {
                             // belongs to the current generation — otherwise a dying
                             // old connection during a relaunch would stop the new tor.
                             if (control === c && myGen == gen() && !stopRequested && !stopping && running) {
-                                stopInternal(markStopped = true, reason = "control connection lost")
+                                stopInternal(
+                                    markStopped = true,
+                                    reason = appContext?.getString(R.string.reason_control_lost)
+                                        ?: "control connection lost"
+                                )
                             }
                         }
                     }
                     c.setEvents("STATUS_CLIENT")
                     state.pid = c.getInfo("process/pid")?.trim()?.toIntOrNull()
                     state.phase = Phase.RUNNING
+                    journal(R.string.log_tor_running, state.pid?.toString() ?: "-")
                     startStats()
                     executor.execute { fetchExitInfo() }
                     return
@@ -220,7 +249,9 @@ object TorManager {
             }
         }
         if (stopRequested || myGen != gen()) return
-        state.error = "Control port not reachable"
+        state.error = appContext?.getString(R.string.reason_control_unreachable)
+            ?: "Control port not reachable"
+        journalErr(R.string.log_tor_error, state.error)
         stopInternal(markStopped = true)
     }
 
@@ -266,20 +297,19 @@ object TorManager {
     private fun handleControlEvent(line: String) {
         if (!line.contains("STATUS_CLIENT")) return
         if (line.contains("BOOTSTRAP")) {
-            for (p in line.split(' ')) {
-                when {
-                    p.startsWith("PROGRESS=") ->
-                        p.substringAfter('=').toIntOrNull()?.let {
-                            if (it != state.bootstrapPercent) {
-                                state.bootstrapPercent = it
-                                state.bootstrapChangedAt = System.currentTimeMillis()
-                            }
-                        }
-                    p.startsWith("SUMMARY=") ->
-                        state.bootstrapSummary = controlValue(line, "SUMMARY") ?: p.substringAfter('=')
-                }
+            val progress = line.split(' ').firstOrNull { it.startsWith("PROGRESS=") }
+                ?.substringAfter('=')?.toIntOrNull()
+            if (progress != null && progress != state.bootstrapPercent) {
+                state.bootstrapPercent = progress
+                state.bootstrapChangedAt = System.currentTimeMillis()
+            }
+            controlValue(line, "SUMMARY")?.let { state.bootstrapSummary = it }
+            if (progress != null && progress != lastLoggedPercent) {
+                lastLoggedPercent = progress
+                journal(R.string.log_bootstrap, progress, state.bootstrapSummary ?: "")
             }
         } else if (line.contains("CIRCUIT_ESTABLISHED")) {
+            journal(R.string.log_circuit_established)
             executor.execute { fetchExitInfo() }
             // the tunnel works — the first successful opportunity to refresh
             // bridges through Tor itself when the direct attempt failed earlier
@@ -345,10 +375,18 @@ object TorManager {
                 state.exitCountry = json.optString("country")
                 state.exitCountryCode = json.optString("countryCode")
                 state.exitIsp = json.optString("isp")
+                journal(
+                    R.string.log_exit_ip,
+                    state.exitIp,
+                    state.exitCountry ?: "-",
+                    state.exitIsp ?: "-"
+                )
                 return true
             }
+            journalWarn(R.string.log_exit_check_failed)
             return false
         } catch (e: Exception) {
+            journalWarn(R.string.log_exit_check_failed)
             return false
         } finally {
             state.checking = false
@@ -393,6 +431,11 @@ object TorManager {
             } catch (e: Exception) {
                 // keep ok=false
             }
+            LogJournal.i(
+                "tor",
+                if (ok) ctx.getString(R.string.log_bridges_updated, count)
+                else ctx.getString(R.string.log_bridges_failed)
+            )
             // Relaunch only when tor is fully RUNNING: restarting during
             // STARTING would race with the in-flight start sequence.
             if (ok && state.phase == Phase.RUNNING) {
@@ -600,6 +643,7 @@ object TorManager {
                 bridgesManualFile(ctx).writeText(lines.joinToString("\n"))
             }
             state.bridgeCount = loadBridges(ctx).size
+            LogJournal.i("tor", ctx.getString(R.string.log_manual_bridges, lines.size))
             if (state.phase == Phase.RUNNING) {
                 relaunch(ctx)
             } else {
@@ -644,6 +688,12 @@ object TorManager {
         state.ptMissing = used.mapNotNull { t ->
             val bin = TRANSPORT_BINARIES[t] ?: return@mapNotNull null
             if (File(nativeDir, bin).exists()) null else t
+        }
+        if (state.ptMissing.isNotEmpty()) {
+            LogJournal.w(
+                "tor",
+                ctx.getString(R.string.log_pt_missing, state.ptMissing.joinToString(", "))
+            )
         }
     }
 
@@ -698,6 +748,7 @@ object TorManager {
                 state.phase = Phase.STARTING
                 state.error = null
             }
+            journal(R.string.log_tor_starting)
             runTor(context, myGen)
         }
     }
@@ -711,6 +762,7 @@ object TorManager {
      * never stays half-started.
      */
     fun stop() {
+        if (running) journal(R.string.log_tor_stopping)
         generation.incrementAndGet()
         stopRequested = true
         stopping = true
@@ -719,6 +771,7 @@ object TorManager {
     }
 
     private fun stopInternal(markStopped: Boolean, reason: String? = null) {
+        val wasAlive = running
         synchronized(lifecycleLock) {
             try { control?.signal("SHUTDOWN") } catch (e: Exception) { }
             try { control?.close() } catch (e: Exception) { }
@@ -751,6 +804,10 @@ object TorManager {
             state.txSpeed = 0
             state.bootstrapPercent = 0
             state.bootstrapSummary = null
+            if (wasAlive) {
+                if (reason != null) journal(R.string.log_tor_stopped_reason, reason)
+                else journal(R.string.log_tor_stopped)
+            }
         }
     }
 

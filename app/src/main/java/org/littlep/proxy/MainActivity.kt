@@ -13,6 +13,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.widget.ScrollView
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
@@ -30,6 +34,8 @@ import androidx.core.content.ContextCompat
 import org.littlep.proxy.tunnel.AppPickerActivity
 import org.littlep.proxy.tunnel.TunnelState
 import org.littlep.proxy.tunnel.TunnelVpnService
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 /**
@@ -65,6 +71,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnTunnelApps: Button
     private lateinit var btnTunnelToggle: Button
 
+    // ---------------- tabs / journal ----------------
+    private lateinit var btnTabMain: Button
+    private lateinit var btnTabLog: Button
+    private lateinit var contentMain: View
+    private lateinit var contentLog: View
+    private lateinit var scrollLog: ScrollView
+    private lateinit var txtLog: TextView
+    private lateinit var txtLogInfo: TextView
+    private lateinit var btnLogClear: Button
+    private var showLog = false
+
     private val handler = Handler(Looper.getMainLooper())
 
     private val pollRunnable = object : Runnable {
@@ -79,9 +96,11 @@ class MainActivity : AppCompatActivity() {
             val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1)
             if (id > 0 && id == Updater.pendingDownloadId) {
                 if (Updater.isDownloadOk(this@MainActivity, id)) {
+                    LogJournal.i("update", getString(R.string.log_update_downloaded))
                     Updater.promptInstall(this@MainActivity)
                 } else {
                     Updater.clearPending()
+                    LogJournal.w("update", getString(R.string.log_update_download_failed))
                     Toast.makeText(this@MainActivity, R.string.update_install_error, Toast.LENGTH_LONG).show()
                 }
             }
@@ -114,6 +133,23 @@ class MainActivity : AppCompatActivity() {
         txtTunnelStatus = findViewById(R.id.txtTunnelStatus)
         btnTunnelApps = findViewById(R.id.btnTunnelApps)
         btnTunnelToggle = findViewById(R.id.btnTunnelToggle)
+
+        btnTabMain = findViewById(R.id.btnTabMain)
+        btnTabLog = findViewById(R.id.btnTabLog)
+        contentMain = findViewById(R.id.contentMain)
+        contentLog = findViewById(R.id.contentLog)
+        scrollLog = findViewById(R.id.scrollLog)
+        txtLog = findViewById(R.id.txtLog)
+        txtLogInfo = findViewById(R.id.txtLogInfo)
+        btnLogClear = findViewById(R.id.btnLogClear)
+
+        btnTabMain.setOnClickListener { selectTab(showLogTab = false) }
+        btnTabLog.setOnClickListener { selectTab(showLogTab = true) }
+        btnLogClear.setOnClickListener {
+            LogJournal.clear()
+            renderLog()
+        }
+        selectTab(showLogTab = false)
 
         txtVersion.text = currentVersionLabel()
         TorManager.computePtAvailability(this)
@@ -187,11 +223,16 @@ class MainActivity : AppCompatActivity() {
         // A download may have finished while the app was in the background —
         // offer the install right away.
         Updater.consumePendingInstall(this)
+
+        // Live journal updates while the log tab is on screen.
+        LogJournal.listener = { renderLog() }
+        if (showLog) renderLog()
     }
 
     override fun onStop() {
         super.onStop()
         handler.removeCallbacks(pollRunnable)
+        LogJournal.listener = null
         try { unregisterReceiver(downloadReceiver) } catch (e: Exception) { }
     }
 
@@ -392,6 +433,64 @@ class MainActivity : AppCompatActivity() {
         } else {
             Toast.makeText(this, R.string.update_install_error, Toast.LENGTH_SHORT).show()
         }
+    }
+
+    // ---------------------------------------------------------------- tabs / journal
+
+    private fun selectTab(showLogTab: Boolean) {
+        showLog = showLogTab
+        contentMain.visibility = if (showLogTab) View.GONE else View.VISIBLE
+        contentLog.visibility = if (showLogTab) View.VISIBLE else View.GONE
+        val selected = ContextCompat.getColor(this, R.color.purple)
+        val idle = ContextCompat.getColor(this, R.color.text_secondary)
+        btnTabMain.setTextColor(if (showLogTab) idle else selected)
+        btnTabLog.setTextColor(if (showLogTab) selected else idle)
+        if (showLogTab) renderLog()
+    }
+
+    /** True while the log view sits at (or near) the bottom edge. */
+    private fun isLogAtBottom(): Boolean {
+        val child = scrollLog.getChildAt(0) ?: return true
+        return scrollLog.height + scrollLog.scrollY >= child.bottom - 120
+    }
+
+    private fun renderLog() {
+        if (!showLog) return
+        val entries = LogJournal.snapshot()
+        val fmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+        val atBottom = isLogAtBottom()
+        val secondary = ContextCompat.getColor(this, R.color.text_secondary)
+
+        if (entries.isEmpty()) {
+            txtLog.text = getString(R.string.log_empty)
+            txtLog.setTextColor(secondary)
+        } else {
+            val info = ContextCompat.getColor(this, R.color.text_primary)
+            val warn = ContextCompat.getColor(this, R.color.yellow)
+            val err = ContextCompat.getColor(this, R.color.red)
+            val sb = SpannableStringBuilder()
+            for (e in entries) {
+                val start = sb.length
+                sb.append(fmt.format(Date(e.timeMillis)))
+                    .append("  [").append(e.tag).append("]  ")
+                    .append(e.message)
+                    .append('\n')
+                sb.setSpan(
+                    ForegroundColorSpan(
+                        when (e.level) {
+                            LogJournal.Level.INFO -> info
+                            LogJournal.Level.WARN -> warn
+                            LogJournal.Level.ERROR -> err
+                        }
+                    ),
+                    start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+            txtLog.setTextColor(info)
+            txtLog.text = sb
+        }
+        txtLogInfo.text = getString(R.string.log_count, entries.size)
+        if (atBottom) scrollLog.post { scrollLog.fullScroll(View.FOCUS_DOWN) }
     }
 
     // ---------------------------------------------------------------- render
