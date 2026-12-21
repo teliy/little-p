@@ -230,7 +230,7 @@ class MainActivity : AppCompatActivity() {
         // in-memory journal is lost, so re-show the saved stack trace here
         CrashGuard.consumePending(this)?.let { trace ->
             LogJournal.e("crash", trace)
-            selectTab(R.id.btnTabLog)
+            selectTab(true)
         }
         if (showLog) renderLog()
     }
