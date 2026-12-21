@@ -207,7 +207,7 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     runCatching { server.close() }
                 }
 
-                closeDefaultInterfaceMonitor(ifaceListener)
+                ifaceListener?.let { closeDefaultInterfaceMonitor(it) }
             } finally {
                 stopping.set(false)
                 state.phase = TunnelState.Phase.OFF
@@ -321,7 +321,7 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 var has4 = false
                 while (r4.hasNext()) {
                     val p = r4.next()
-                    builder.addRoute(IpPrefix(InetAddress.getByName(p.address), p.prefix))
+                    builder.addRoute(IpPrefix(InetAddress.getByName(p.address()), p.prefix()))
                     has4 = true
                 }
                 if (!has4) builder.addRoute("0.0.0.0", 0)
@@ -330,7 +330,7 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 var has6 = false
                 while (r6.hasNext()) {
                     val p = r6.next()
-                    builder.addRoute(IpPrefix(InetAddress.getByName(p.address), p.prefix))
+                    builder.addRoute(IpPrefix(InetAddress.getByName(p.address()), p.prefix()))
                     has6 = true
                 }
                 if (!has6) builder.addRoute("::", 0)
@@ -338,12 +338,12 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 val e4 = options.inet4RouteExcludeAddress
                 while (e4.hasNext()) {
                     val p = e4.next()
-                    builder.excludeRoute(IpPrefix(InetAddress.getByName(p.address), p.prefix))
+                    builder.excludeRoute(IpPrefix(InetAddress.getByName(p.address()), p.prefix()))
                 }
                 val e6 = options.inet6RouteExcludeAddress
                 while (e6.hasNext()) {
                     val p = e6.next()
-                    builder.excludeRoute(IpPrefix(InetAddress.getByName(p.address), p.prefix))
+                    builder.excludeRoute(IpPrefix(InetAddress.getByName(p.address()), p.prefix()))
                 }
             } else {
                 val rr4 = options.inet4RouteRange
