@@ -4,16 +4,19 @@
 # app/src/main/jniLibs/<abi>/ so tor can exec() them:
 #
 #   libsnowflake-client.so — Snowflake transport
-#       arm64-v8a: pure Go (CGO off) — always builds;
-#       armeabi-v7a / x86_64: REQUIRE cgo → best-effort, only when an Android
-#       NDK is found (ANDROID_NDK_LATEST_HOME / ANDROID_NDK_HOME /
-#       $ANDROID_HOME/ndk/*). GitHub Actions runners ship an NDK, so CI
-#       produces all three ABIs.
+#       ALL ABIs (arm64-v8a, armeabi-v7a, x86_64) are built with cgo using the
+#       Android NDK toolchain (ANDROID_NDK_LATEST_HOME / ANDROID_NDK_HOME /
+#       $ANDROID_HOME/ndk/*). cgo is REQUIRED on Android: a pure-Go binary
+#       reads /etc/resolv.conf (absent on Android) and falls back to
+#       127.0.0.1:53, where nothing listens — every hostname lookup fails with
+#       "connection refused", so snowflake-client can never resolve the
+#       broker/front domains. With cgo it goes through bionic getaddrinfo
+#       (netd), exactly like any other Android app.
 #
 #   libobfs4proxy.so — obfs4 + meek_lite transports (one binary serves both)
-#       arm64-v8a: pure Go (CGO off) — always builds;
-#       Go 1.20+ requires external (cgo) linking for android/{arm,amd64,386},
-#       so armeabi-v7a / x86_64 / x86 also need the NDK (same as snowflake).
+#       Built with cgo on every ABI as well: Go 1.20+ requires external (cgo)
+#       linking for android/{arm,amd64,386} anyway, and meek_lite also needs
+#       working DNS for its CDN domains.
 #
 # Requirements: any recent Go (the exact toolchain is resolved automatically:
 # both projects declare required versions in their go.mod, GOTOOLCHAIN=auto
@@ -51,25 +54,35 @@ export GOTOOLCHAIN=auto
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-# Locate an Android NDK toolchain (needed only for snowflake armeabi-v7a and
-# x86_64, both require cgo). Optional: without it only arm64-v8a snowflake is
-# produced; obfs4proxy is pure Go and unaffected.
+# Locate an Android NDK toolchain. Every ABI of both transports needs cgo, so
+# the NDK is mandatory. The prebuilt directory is host-specific
+# (linux-x86_64 on CI, windows-x86_64 locally), and on Windows the clang
+# wrappers carry a .cmd suffix — detect both.
 NDK_BIN=""
+NDK_CC_SUFFIX=""
 for cand in \
     "${ANDROID_NDK_LATEST_HOME:-}" \
     "${ANDROID_NDK_HOME:-}" \
     "${ANDROID_NDK_ROOT:-}" \
     "$(ls -1d "${ANDROID_HOME:-/nonexistent}"/ndk/* 2>/dev/null | sort -V | tail -1)" ; do
-    if [[ -n "$cand" && -x "$cand/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi24-clang" ]]; then
-        NDK_BIN="$cand/toolchains/llvm/prebuilt/linux-x86_64/bin"
-        break
-    fi
+    [[ -n "$cand" ]] || continue
+    for pre in "$cand"/toolchains/llvm/prebuilt/*; do
+        [[ -d "$pre/bin" ]] || continue
+        for sfx in "" ".cmd"; do
+            if [[ -x "$pre/bin/armv7a-linux-androideabi24-clang$sfx" ]]; then
+                NDK_BIN="$pre/bin"
+                NDK_CC_SUFFIX="$sfx"
+                break 2
+            fi
+        done
+    done
 done
 
 if [[ -n "$NDK_BIN" ]]; then
-    echo "[*] NDK toolchain found: $NDK_BIN"
+    echo "[*] NDK toolchain found: $NDK_BIN (clang suffix: '${NDK_CC_SUFFIX}')"
 else
-    echo "[*] NDK not found: snowflake only for arm64-v8a (obfs4proxy: all ABIs anyway)"
+    echo "[!] NDK not found: install the Android NDK or set ANDROID_NDK_HOME — the transports cannot be built without it" >&2
+    exit 1
 fi
 
 # --------------------------------------------------------------- snowflake
@@ -79,31 +92,29 @@ cd "$WORK/mod-sf"
 go mod init littlep-snowflake >/dev/null
 GOFLAGS=-mod=mod go get "${SNOWFLAKE_MODULE}/client@${SNOWFLAKE_VERSION}"
 
-sf_abi() { # $1 = dir name, $2 = GOARCH, $3 = extra env, $4 = cgo on/off
-    local dir="$1" arch="$2" extra="$3" cgo="$4"
+sf_abi() { # $1 = dir name, $2 = GOARCH, $3 = extra env
+    local dir="$1" arch="$2" extra="$3"
     mkdir -p "$OUT_DIR/$dir"
-    if [[ "$cgo" == "1" && -z "$NDK_BIN" ]]; then
-        echo "    -> SKIPPED $dir (needs NDK)"
-        return 0
-    fi
     echo "    -> $dir"
     local cc=""
     case "$dir" in
-        armeabi-v7a) cc="$NDK_BIN/armv7a-linux-androideabi24-clang" ;;
-        x86_64)      cc="$NDK_BIN/x86_64-linux-android24-clang" ;;
+        arm64-v8a)   cc="$NDK_BIN/aarch64-linux-android24-clang$NDK_CC_SUFFIX" ;;
+        armeabi-v7a) cc="$NDK_BIN/armv7a-linux-androideabi24-clang$NDK_CC_SUFFIX" ;;
+        x86_64)      cc="$NDK_BIN/x86_64-linux-android24-clang$NDK_CC_SUFFIX" ;;
     esac
-    env CGO_ENABLED=$cgo GOOS=android GOARCH=$arch $extra ${cc:+CC="$cc"} \
+    env CGO_ENABLED=1 GOOS=android GOARCH=$arch $extra CC="$cc" \
         go build -trimpath -ldflags "$SF_LDFLAGS" \
         -o "$OUT_DIR/$dir/libsnowflake-client.so" \
         "${SNOWFLAKE_MODULE}/client" || {
-            echo "    -> WARNING: snowflake $dir build failed (arm64-v8a is still fine)"
+            echo "    -> ERROR: snowflake $dir build failed" >&2
             rm -f "$OUT_DIR/$dir/libsnowflake-client.so"
+            return 1
         }
 }
 echo "[*] Building snowflake-client..."
-sf_abi arm64-v8a  arm64 "" 0
-sf_abi armeabi-v7a arm GOARM=7 1
-sf_abi x86_64     amd64 "" 1
+sf_abi arm64-v8a   arm64 ""
+sf_abi armeabi-v7a arm   "GOARM=7"
+sf_abi x86_64      amd64 ""
 
 # --------------------------------------------------------------- obfs4proxy
 echo "[*] Resolving obfs4proxy @${OBFSC4_VERSION} via Go module proxy..."
@@ -113,32 +124,30 @@ go mod init littlep-obfs4 >/dev/null
 GOFLAGS=-mod=mod go get "${OBFSC4_MODULE}/obfs4proxy@${OBFSC4_VERSION}"
 
 echo "[*] Building obfs4proxy (obfs4 + meek_lite)..."
-obfs_abi() { # $1 = dir name, $2 = GOARCH, $3 = extra env, $4 = cgo on/off
-    local dir="$1" arch="$2" extra="$3" cgo="$4"
+obfs_abi() { # $1 = dir name, $2 = GOARCH, $3 = extra env
+    local dir="$1" arch="$2" extra="$3"
     mkdir -p "$OUT_DIR/$dir"
-    if [[ "$cgo" == "1" && -z "$NDK_BIN" ]]; then
-        echo "    -> SKIPPED $dir (needs NDK)"
-        return 0
-    fi
     echo "    -> $dir"
     local cc=""
     case "$dir" in
-        armeabi-v7a) cc="$NDK_BIN/armv7a-linux-androideabi24-clang" ;;
-        x86_64)      cc="$NDK_BIN/x86_64-linux-android24-clang" ;;
-        x86)         cc="$NDK_BIN/i686-linux-android24-clang" ;;
+        arm64-v8a)   cc="$NDK_BIN/aarch64-linux-android24-clang$NDK_CC_SUFFIX" ;;
+        armeabi-v7a) cc="$NDK_BIN/armv7a-linux-androideabi24-clang$NDK_CC_SUFFIX" ;;
+        x86_64)      cc="$NDK_BIN/x86_64-linux-android24-clang$NDK_CC_SUFFIX" ;;
+        x86)         cc="$NDK_BIN/i686-linux-android24-clang$NDK_CC_SUFFIX" ;;
     esac
-    env CGO_ENABLED=$cgo GOOS=android GOARCH=$arch $extra ${cc:+CC="$cc"} \
+    env CGO_ENABLED=1 GOOS=android GOARCH=$arch $extra CC="$cc" \
         go build -trimpath -ldflags "-s -w" \
         -o "$OUT_DIR/$dir/libobfs4proxy.so" \
         "${OBFSC4_MODULE}/obfs4proxy" || {
-            echo "    -> WARNING: obfs4proxy $dir build failed (arm64-v8a is still fine)"
+            echo "    -> ERROR: obfs4proxy $dir build failed" >&2
             rm -f "$OUT_DIR/$dir/libobfs4proxy.so"
+            return 1
         }
 }
-obfs_abi arm64-v8a  arm64 "" 0
-obfs_abi armeabi-v7a arm "GOARM=7" 1
-obfs_abi x86_64     amd64 "" 1
-obfs_abi x86        386   "" 1
+obfs_abi arm64-v8a   arm64 ""
+obfs_abi armeabi-v7a arm   "GOARM=7"
+obfs_abi x86_64      amd64 ""
+obfs_abi x86         386   ""
 
 echo "[*] Done. Binaries:"
 ls -la "$OUT_DIR"/*/libsnowflake-client.so "$OUT_DIR"/*/libobfs4proxy.so 2>/dev/null || true
