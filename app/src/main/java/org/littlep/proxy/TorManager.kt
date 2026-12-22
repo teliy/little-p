@@ -55,8 +55,40 @@ object TorManager {
     const val CONTROL_HOST = "127.0.0.1"
     const val CONTROL_PORT = 9051
 
-    // The standard, documented snowflake bridge line (Tor Browser default).
-    const val DEFAULT_BRIDGE = "snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC88248199F08A2"
+    /** ICE (STUN) servers used by the built-in / completed Snowflake bridge lines. */
+    private const val SNOWFLAKE_ICE =
+        "stun:stun.antisip.com:3478,stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478," +
+        "stun:stun.telnyx.com:3478,stun:stun.hot-chilli.net:3478,stun:stun.fitauto.ru:3478," +
+        "stun:stun.m-online.net:3478"
+
+    /** Broker rendezvous arguments for Snowflake (snowflake-client itself has no defaults). */
+    private const val SNOWFLAKE_ARGS =
+        "url=https://snowflake-broker.torproject.net/ ampcache=https://cdn.ampproject.org/ " +
+        "front=www.google.com ice=$SNOWFLAKE_ICE utls-imitate=hellorandomizedalpn"
+
+    /** Alternate broker route (CDN77 fronting) for networks where www.google.com is blocked. */
+    private const val SNOWFLAKE_CDN77_ARGS =
+        "url=https://1098762253.rsc.cdn77.org fronts=wiki.gnome.org,img.icons8.com,cdn.kde.org " +
+        "ice=$SNOWFLAKE_ICE utls-imitate=hellorandomizedalpn"
+
+    /**
+     * Built-in Snowflake bridges (used while both «Мои мосты» and the fetched
+     * list are empty). Every line MUST carry its rendezvous arguments (url=,
+     * front=/fronts=, ice=): snowflake-client has no defaults of its own and
+     * refuses to start with "No rendezvous method was specified" when url= is
+     * missing — tor then retries the pluggable transport forever and stays
+     * stuck at 2% (conn_done_pt).
+     */
+    val DEFAULT_BRIDGES: List<String> = listOf(
+        "snowflake 192.0.2.5:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72 " +
+            "fingerprint=2B280B23E1107BB62ABFC40DDCC8824814F80A72 $SNOWFLAKE_ARGS",
+        "snowflake 192.0.2.6:80 8838024498816A039FCBBAB14E6F40A0843051FA " +
+            "fingerprint=8838024498816A039FCBBAB14E6F40A0843051FA $SNOWFLAKE_ARGS",
+        "snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72 " +
+            "fingerprint=2B280B23E1107BB62ABFC40DDCC8824814F80A72 $SNOWFLAKE_CDN77_ARGS",
+        "snowflake 192.0.2.4:80 8838024498816A039FCBBAB14E6F40A0843051FA " +
+            "fingerprint=8838024498816A039FCBBAB14E6F40A0843051FA $SNOWFLAKE_CDN77_ARGS"
+    )
 
     /** Pluggable-transport binaries shipped in the APK (packed into jniLibs, exec()d from nativeLibraryDir). */
     private val TRANSPORT_BINARIES = mapOf(
@@ -502,7 +534,28 @@ object TorManager {
         computePtAvailability(ctx)
     }
 
-    private val bridgeLineRegex = Regex("snowflake\\s+([0-9.]+:\\d+)\\s+([0-9A-Fa-f]{40})")
+    /** "snowflake host:port FINGERPRINT" plus whatever follows on the same line (url=… front=… ice=…). */
+    private val bridgeLineRegex = Regex("snowflake\\s+([0-9.]+:\\d+)\\s+([0-9A-Fa-f]{40})([^\\r\\n<]*)")
+
+    /** Snowflake bridge line with explicit rendezvous arguments. */
+    private fun snowflakeBridgeLine(host: String, fingerprint: String): String =
+        "snowflake $host $fingerprint fingerprint=$fingerprint $SNOWFLAKE_ARGS"
+
+    /**
+     * Extracts Snowflake lines from the bridges.torproject.org page. The page
+     * may return full lines (with url=/front=/ice=) or the short
+     * "snowflake host:port FINGERPRINT" form; the short form is completed with
+     * the built-in rendezvous arguments, otherwise snowflake-client refuses to
+     * start and tor stalls at 2%.
+     */
+    internal fun parseFetchedSnowflakeLines(text: String): List<String> =
+        bridgeLineRegex.findAll(text).map { m ->
+            val host = m.groupValues[1]
+            val fp = m.groupValues[2]
+            val rest = m.groupValues[3].replace(Regex("\\s+"), " ").trim()
+            if (rest.contains("url=", ignoreCase = true)) "snowflake $host $fp $rest"
+            else snowflakeBridgeLine(host, fp)
+        }.toList()
 
     /** Full obfs4 line as served by bridges.torproject.org / bots: "obfs4 ip:port fingerprint cert=… [iat-mode=…]". */
     private val obfs4LineRegex = Regex(
@@ -518,9 +571,7 @@ object TorManager {
         val out = ArrayList<String>()
         try {
             val text = fetchBridgesPage("snowflake", proxy)
-            bridgeLineRegex.findAll(text)
-                .map { "snowflake ${it.groupValues[1]} ${it.groupValues[2]}" }
-                .forEach { out += it }
+            parseFetchedSnowflakeLines(text).forEach { out += it }
         } catch (e: Exception) { }
         try {
             val text = fetchBridgesPage("obfs4", proxy)
@@ -579,6 +630,28 @@ object TorManager {
     /** "(http://157.211.214.37:9697/)" annotations that some bridge bots add to the line. */
     private val urlInParensRegex = Regex("\\(https?://[^)]*\\)")
 
+    /** Snowflake line head: "snowflake host:port FINGERPRINT" followed by optional arguments. */
+    private val snowflakeHeadRegex = Regex(
+        "^snowflake\\s+((?:\\[[0-9A-Fa-f:]+]|[0-9.]+):\\d+)\\s+([0-9A-Fa-f]{40})(?:\\s+.*)?$",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Snowflake needs rendezvous arguments (url=, ice=) that older bridge lists
+     * and bots often omit. Complete "snowflake host:port FP [extra args]" (and a
+     * bare "snowflake") with the built-in rendezvous arguments; lines that
+     * already have url= are returned unchanged.
+     */
+    private fun normalizeSnowflakeLine(line: String): String {
+        if (!line.startsWith("snowflake", ignoreCase = true)) return line
+        if (Regex("(?i)\\burl=").containsMatchIn(line)) return line
+        snowflakeHeadRegex.matchEntire(line)?.let { m ->
+            return snowflakeBridgeLine(m.groupValues[1], m.groupValues[2])
+        }
+        if (line.equals("snowflake", ignoreCase = true)) return DEFAULT_BRIDGES.first()
+        return line
+    }
+
     /** Any host:port-ish token — used to tell bridge lines from the prose around them. */
     private val anyHostPortRegex = Regex("(?:\\[[0-9A-Fa-f:]+]|[0-9]{1,3}(?:\\.[0-9]{1,3}){3}|[A-Za-z0-9.-]+):\\d+")
 
@@ -620,7 +693,7 @@ object TorManager {
                         rest.substringBefore(' ')
                             .matches(Regex("(?:\\[[0-9A-Fa-f:]+]|[0-9.]+):\\d+"))
                 }
-                if (ok) kept += line else skipped++
+                if (ok) kept += normalizeSnowflakeLine(line) else skipped++
             } else if (anyHostPortRegex.containsMatchIn(line)) {
                 skipped++
             }
@@ -675,7 +748,7 @@ object TorManager {
             val (lines, _) = parseBridgeLines(fetched.readText())
             if (lines.isNotEmpty()) return lines
         }
-        return listOf(DEFAULT_BRIDGE)
+        return DEFAULT_BRIDGES
     }
 
     // ---------------------------------------------------------------- torrc

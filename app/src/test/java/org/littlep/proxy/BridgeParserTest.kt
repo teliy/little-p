@@ -1,6 +1,7 @@
 package org.littlep.proxy
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -21,18 +22,35 @@ class BridgeParserTest {
     }
 
     @Test
-    fun `snowflake line is kept`() {
+    fun `short snowflake line is completed with rendezvous args`() {
         val (kept, skipped) = TorManager.parseBridgeLines(
-            "snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC88248199F08A2"
+            "snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72"
         )
-        assertEquals(listOf("snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC88248199F08A2"), kept)
+        assertEquals(1, kept.size)
+        assertEquals(0, skipped)
+        assertTrue(
+            kept[0].startsWith(
+                "snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72 "
+            )
+        )
+        assertTrue(kept[0].contains("url=https://snowflake-broker.torproject.net/"))
+        assertTrue(kept[0].contains("ice=stun:"))
+    }
+
+    @Test
+    fun `full snowflake line with url is kept as is`() {
+        val line = "snowflake 192.0.2.5:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72 " +
+            "fingerprint=2B280B23E1107BB62ABFC40DDCC8824814F80A72 " +
+            "url=https://snowflake-broker.torproject.net/ front=www.google.com ice=stun:stun.antisip.com:3478"
+        val (kept, skipped) = TorManager.parseBridgeLines(line)
+        assertEquals(listOf(line), kept)
         assertEquals(0, skipped)
     }
 
     @Test
-    fun `bare snowflake is kept`() {
+    fun `bare snowflake maps to the built-in bridge`() {
         val (kept, skipped) = TorManager.parseBridgeLines("snowflake")
-        assertEquals(listOf("snowflake"), kept)
+        assertEquals(listOf(TorManager.DEFAULT_BRIDGES.first()), kept)
         assertEquals(0, skipped)
     }
 
@@ -110,12 +128,35 @@ class BridgeParserTest {
     @Test
     fun `bot bullets are stripped`() {
         val (kept, _) = TorManager.parseBridgeLines(
-            "- snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC88248199F08A2"
+            "- snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72"
         )
-        assertEquals(
-            listOf("snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC88248199F08A2"),
-            kept
+        assertEquals(1, kept.size)
+        assertTrue(
+            kept[0].startsWith(
+                "snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72 "
+            )
         )
+        assertTrue(kept[0].contains("url="))
+    }
+
+    @Test
+    fun `fetched short snowflake line is completed with rendezvous args`() {
+        val text = "<pre>snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72</pre>"
+        val lines = TorManager.parseFetchedSnowflakeLines(text)
+        assertEquals(1, lines.size)
+        assertTrue(
+            lines[0].startsWith(
+                "snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72 "
+            )
+        )
+        assertTrue(lines[0].contains("url=https://snowflake-broker.torproject.net/"))
+    }
+
+    @Test
+    fun `fetched full snowflake line keeps its own args`() {
+        val line = "snowflake 192.0.2.5:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72 " +
+            "fingerprint=2B280B23E1107BB62ABFC40DDCC8824814F80A72 url=https://example.org/ front=example.com"
+        assertEquals(listOf(line), TorManager.parseFetchedSnowflakeLines(line))
     }
 
     @Test
