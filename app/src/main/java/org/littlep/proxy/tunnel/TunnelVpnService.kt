@@ -535,13 +535,29 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 ni.index = jni.index
                 ni.mtu = try { jni.mtu } catch (e: Exception) { 0 }
                 ni.name = name
+                // CRITICAL: libbox parses these with netip.MustParsePrefix, which
+                // panics (a native crash) on a zone suffix. Android's
+                // InetAddress.getHostAddress() returns link-local IPv6 as
+                // "fe80::..%wlan0", so the zone must be stripped — rebuild the
+                // address from raw bytes exactly like the official sing-box app.
                 ni.addresses = StringIteratorImpl(
-                    jni.interfaceAddresses.map {
-                        "${it.address.hostAddress}/${it.networkPrefixLength}"
+                    jni.interfaceAddresses.mapNotNull { ia ->
+                        runCatching {
+                            val host = if (ia.address is Inet6Address)
+                                Inet6Address.getByAddress(ia.address.address).hostAddress
+                            else
+                                ia.address.hostAddress
+                            if (host.isNullOrBlank()) null else "$host/${ia.networkPrefixLength}"
+                        }.getOrNull()
                     }
                 )
-                // IFF_UP (0x1) always; add IFF_RUNNING (0x40) for internet-capable networks
-                ni.flags = if (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true) 65 else 1
+                // IFF_UP (0x1) always; IFF_RUNNING (0x40) for internet-capable
+                // networks; IFF_LOOPBACK (0x8) and IFF_MULTICAST (0x1000) —
+                // same as the official sing-box app.
+                ni.flags = 1 or
+                    (if (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true) 0x40 else 0) or
+                    (if (jni.isLoopback) 0x8 else 0) or
+                    (if (jni.supportsMulticast()) 0x1000 else 0)
                 ni.type = type
                 ni.dnsServer = StringIteratorImpl(lp.dnsServers.mapNotNull { it.hostAddress })
                 ni.gateway = StringIteratorImpl(lp.routes.mapNotNull { it.gateway?.hostAddress })
