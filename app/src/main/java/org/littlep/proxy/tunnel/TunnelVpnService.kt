@@ -49,6 +49,7 @@ import org.littlep.proxy.R
 import org.littlep.proxy.TorManager
 import org.littlep.proxy.TorProxyService
 import java.io.File
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.NetworkInterface as JavaNetworkInterface
 import java.util.concurrent.atomic.AtomicBoolean
