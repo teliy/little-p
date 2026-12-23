@@ -59,6 +59,14 @@ object TunnelConfig {
             .put("address", JSONArray().put("172.18.0.1/30").put("fdfe:dcba:9876::1/126"))
             .put("mtu", 9000)
             .put("auto_route", true)
+            // TCP must be handled inside gVisor, not by the system stack.
+            // The default "mixed" stack hands TCP to a local listener bound to
+            // the tunnel address; its SYN-ACK is sent by little-p itself, which
+            // is excluded from the VPN, so Android routes it via wlan0 instead
+            // of back into tun0. The handshake never completes and apps hang in
+            // SYN-SENT. UDP (DNS) already went through gVisor, which is why
+            // resolution worked while no TCP connection was ever established.
+            .put("stack", "gvisor")
         root.put("inbounds", JSONArray().put(tun))
 
         val socks = JSONObject()
