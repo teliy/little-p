@@ -735,6 +735,11 @@ object TorManager {
      * 10% for a very long time even when the user's bridges are fine.
      * Fetched lines apply only while the manual list is empty (they are still
      * saved automatically as a fallback); the built-in bridge is the last resort.
+     *
+     * Snowflake is always kept available: when manual/fetched bridges contain
+     * no Snowflake lines (e.g. fetched list has only dead obfs4 bridges), the
+     * built-in DEFAULT_BRIDGES are appended so Tor is not stuck at 2% on
+     * transports that cannot connect from this network.
      */
     private fun loadBridges(context: Context): List<String> {
         migrateOldBridgesFile(context)
@@ -746,7 +751,10 @@ object TorManager {
         val fetched = bridgesFetchedFile(context)
         if (fetched.exists()) {
             val (lines, _) = parseBridgeLines(fetched.readText())
-            if (lines.isNotEmpty()) return lines
+            if (lines.isNotEmpty()) {
+                val hasSnowflake = lines.any { it.startsWith("snowflake", ignoreCase = true) }
+                return if (hasSnowflake) lines else lines + DEFAULT_BRIDGES
+            }
         }
         return DEFAULT_BRIDGES
     }
