@@ -86,6 +86,21 @@
     <string name="tunnel_vpn_denied">VPN permission denied — the tunnel is not enabled</string>
     <string name="tunnel_toast_saved">App list saved — tunnel reloaded</string>
 
+    <!-- MIUI / background stability dialog -->
+    <string name="tunnel_bg_title">Keep Little P running in the background</string>
+    <string name="tunnel_bg_msg">
+Little P uses a foreground service (persistent notification) so Android does not kill it. On Xiaomi / MIUI the system is still very aggressive — to keep the VPN tunnel stable after you lock the screen, please set:
+
+1) Settings → Battery → Little P → choose “No restrictions” (Нет ограничений)
+2) Settings → Battery → App startup → enable Little P (Автозапуск)
+3) In the recent-apps list, find Little P and tap the lock icon (Заблокировать)
+
+Without these, MIUI may kill the tunnel minutes after the screen turns off and sites will stop loading.
+    </string>
+    <string name="tunnel_bg_dont_show">Do not show again</string>
+    <string name="tunnel_bg_understand">Got it</string>
+    <string name="tunnel_bg_open_settings">Open battery settings</string>
+
     <string name="picker_title">Apps for the tunnel</string>
     <string name="picker_switch_label">Exclude mode</string>
     <string name="picker_mode_exclude">Exclude the selected apps: everything else goes through Tor</string>

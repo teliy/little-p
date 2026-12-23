@@ -86,6 +86,21 @@
     <string name="tunnel_vpn_denied">Разрешение на VPN не выдано — туннель не включён</string>
     <string name="tunnel_toast_saved">Список приложений сохранён — туннель перезагружен</string>
 
+    <!-- MIUI / background stability dialog -->
+    <string name="tunnel_bg_title">Чтобы Little P работал стабильно в фоне</string>
+    <string name="tunnel_bg_msg">
+Little P использует фоновый сервис с постоянным уведомлением, поэтому система не убивает его сразу. Но на Xiaomi / MIUI система всё равно может быть очень агрессивной — чтобы VPN-туннель работал стабильно после блокировки экрана, пожалуйста, настройте:
+
+1) Настройки → Батарея → Little P → выберите «Нет ограничений»
+2) Настройки → Батарея → Автозапуск → включите Little P
+3) В списке недавних приложений найдите Little P и нажмите иконку замка (Заблокировать)
+
+Без этого MIUI может выгрузить туннель через несколько минут после выключения экрана и сайты перестанут открываться.
+    </string>
+    <string name="tunnel_bg_dont_show">Больше не показывать</string>
+    <string name="tunnel_bg_understand">Понятно</string>
+    <string name="tunnel_bg_open_settings">Открыть настройки батареи</string>
+
     <string name="picker_title">Приложения для туннеля</string>
     <string name="picker_switch_label">Режим исключения</string>
     <string name="picker_mode_exclude">Исключить выбранные: через Tor идут все остальные приложения</string>

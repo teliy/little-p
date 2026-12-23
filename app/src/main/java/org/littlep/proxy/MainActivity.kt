@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.VpnService
@@ -13,15 +14,15 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
-import android.widget.ScrollView
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.widget.ScrollView
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -81,6 +82,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var txtLogInfo: TextView
     private lateinit var btnLogClear: Button
     private var showLog = false
+
+    /** Remembered “don’t show again” for the MIUI background-setup dialog. */
+    private val bgPrefs: SharedPreferences by lazy {
+        getSharedPreferences("littlep_bg", Context.MODE_PRIVATE)
+    }
 
     private val handler = Handler(Looper.getMainLooper())
 
@@ -257,6 +263,17 @@ class MainActivity : AppCompatActivity() {
     // ---------------------------------------------------------------- tunnel
 
     private fun startTunnel() {
+        // Show the MIUI background-setup dialog once (unless the user opted out).
+        if (bgPrefs.getBoolean("tunnel_bg_dont_show", false)) {
+            startTunnelInner()
+        } else if (!bgPrefs.getBoolean("tunnel_bg_shown", false)) {
+            showTunnelSetupDialog()
+        } else {
+            startTunnelInner()
+        }
+    }
+
+    private fun startTunnelInner() {
         try {
             val consent = VpnService.prepare(this)
             if (consent != null) {
@@ -268,6 +285,49 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             Toast.makeText(this, R.string.tunnel_vpn_denied, Toast.LENGTH_LONG).show()
         }
+    }
+
+    /** One-shot dialog explaining the MIUI battery/autostart settings needed for a stable tunnel. */
+    private fun showTunnelSetupDialog() {
+        val openSettings = bgPrefs.getBoolean("tunnel_bg_opened_settings", false)
+        val builder = AlertDialog.Builder(this)
+        builder.setTitle(R.string.tunnel_bg_title)
+        builder.setMessage(R.string.tunnel_bg_msg)
+        builder.setCancelable(false)
+
+        val checks = ArrayList<String>()
+        if (!openSettings) checks.add(getString(R.string.tunnel_bg_open_settings))
+        checks.add(getString(R.string.tunnel_bg_understand))
+        if (!bgPrefs.getBoolean("tunnel_bg_dont_show", false)) {
+            checks.add(getString(R.string.tunnel_bg_dont_show))
+        }
+
+        builder.setItems(checks.toTypedArray()) { _, which ->
+            val choice = checks[which]
+            when {
+                choice == getString(R.string.tunnel_bg_open_settings) -> {
+                    bgPrefs.edit()
+                        .putBoolean("tunnel_bg_opened_settings", true)
+                        .putBoolean("tunnel_bg_shown", true)
+                        .apply()
+                    val intent = Intent(Settings.ACTION_APP_DETAILS_SETTINGS)
+                        .setData(Uri.parse("package:${packageName}"))
+                    startActivity(intent)
+                }
+                choice == getString(R.string.tunnel_bg_understand) -> {
+                    bgPrefs.edit().putBoolean("tunnel_bg_shown", true).apply()
+                    startTunnelInner()
+                }
+                choice == getString(R.string.tunnel_bg_dont_show) -> {
+                    bgPrefs.edit()
+                        .putBoolean("tunnel_bg_dont_show", true)
+                        .putBoolean("tunnel_bg_shown", true)
+                        .apply()
+                    startTunnelInner()
+                }
+            }
+        }
+        builder.show()
     }
 
     @Deprecated("Deprecated in Java")

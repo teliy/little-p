@@ -144,11 +144,13 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     override fun onCreate() {
         super.onCreate()
         val nm = getSystemService(NotificationManager::class.java)
+        // DEFAULT importance keeps the tunnel notification visible on MIUI
+        // (LOW is easily silenced / collapsed by aggressive battery optimization).
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_ID,
                 getString(R.string.notif_channel_tunnel),
-                NotificationManager.IMPORTANCE_LOW
+                NotificationManager.IMPORTANCE_DEFAULT
             )
         )
     }
@@ -775,8 +777,12 @@ class TunnelVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(
                 NOTIFICATION_ID, n,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
             )
+        } else if (Build.VERSION.SDK_INT >= 29) {
+            @Suppress("DEPRECATION")
+            startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         } else {
             @Suppress("DEPRECATION")
             startForeground(NOTIFICATION_ID, n)
