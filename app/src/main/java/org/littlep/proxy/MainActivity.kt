@@ -295,38 +295,35 @@ class MainActivity : AppCompatActivity() {
         builder.setMessage(R.string.tunnel_bg_msg)
         builder.setCancelable(false)
 
-        val checks = ArrayList<String>()
-        if (!openSettings) checks.add(getString(R.string.tunnel_bg_open_settings))
-        checks.add(getString(R.string.tunnel_bg_understand))
-        if (!bgPrefs.getBoolean("tunnel_bg_dont_show", false)) {
-            checks.add(getString(R.string.tunnel_bg_dont_show))
-        }
-
-        builder.setItems(checks.toTypedArray() as Array<CharSequence>) { _, which ->
-            val choice = checks[which]
-            when {
-                choice == getString(R.string.tunnel_bg_open_settings) -> {
-                    bgPrefs.edit()
-                        .putBoolean("tunnel_bg_opened_settings", true)
-                        .putBoolean("tunnel_bg_shown", true)
-                        .apply()
-                    val intent = Intent(Settings.ACTION_APP_DETAILS_SETTINGS)
-                        .setData(Uri.parse("package:${packageName}"))
-                    startActivity(intent)
-                }
-                choice == getString(R.string.tunnel_bg_understand) -> {
-                    bgPrefs.edit().putBoolean("tunnel_bg_shown", true).apply()
-                    startTunnelInner()
-                }
-                choice == getString(R.string.tunnel_bg_dont_show) -> {
-                    bgPrefs.edit()
-                        .putBoolean("tunnel_bg_dont_show", true)
-                        .putBoolean("tunnel_bg_shown", true)
-                        .apply()
-                    startTunnelInner()
-                }
+        // «Открыть настройки батареи» показываем только до тех пор, пока пользователь
+        // не зашёл в настройки приложения.
+        if (!openSettings) {
+            builder.setNeutralButton(R.string.tunnel_bg_open_settings) { _, _ ->
+                bgPrefs.edit()
+                    .putBoolean("tunnel_bg_opened_settings", true)
+                    .putBoolean("tunnel_bg_shown", true)
+                    .apply()
+                val intent = Intent(Settings.ACTION_APP_DETAILS_SETTINGS)
+                    .setData(Uri.parse("package:${packageName}"))
+                startActivity(intent)
             }
         }
+
+        builder.setPositiveButton(R.string.tunnel_bg_understand) { _, _ ->
+            bgPrefs.edit().putBoolean("tunnel_bg_shown", true).apply()
+            startTunnelInner()
+        }
+
+        if (!bgPrefs.getBoolean("tunnel_bg_dont_show", false)) {
+            builder.setNegativeButton(R.string.tunnel_bg_dont_show) { _, _ ->
+                bgPrefs.edit()
+                    .putBoolean("tunnel_bg_dont_show", true)
+                    .putBoolean("tunnel_bg_shown", true)
+                    .apply()
+                startTunnelInner()
+            }
+        }
+
         builder.show()
     }
 

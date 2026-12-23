@@ -88,15 +88,7 @@
 
     <!-- MIUI / background stability dialog -->
     <string name="tunnel_bg_title">Keep Little P running in the background</string>
-    <string name="tunnel_bg_msg">
-Little P uses a foreground service (persistent notification) so Android does not kill it. On Xiaomi / MIUI the system is still very aggressive — to keep the VPN tunnel stable after you lock the screen, please set:
-
-1) Settings → Battery → Little P → choose “No restrictions” (Нет ограничений)
-2) Settings → Battery → App startup → enable Little P (Автозапуск)
-3) In the recent-apps list, find Little P and tap the lock icon (Заблокировать)
-
-Without these, MIUI may kill the tunnel minutes after the screen turns off and sites will stop loading.
-    </string>
+    <string name="tunnel_bg_msg">Little P uses a foreground service (persistent notification) so Android does not kill it. On Xiaomi / MIUI the system is still aggressive — to keep the VPN tunnel stable after you lock the screen, please set: 1) Settings → Battery → Little P → choose “No restrictions”; 2) Settings → Battery → App startup → enable Little P; 3) In recent apps, find Little P and tap the lock icon. Without this, MIUI may kill the tunnel minutes after the screen turns off.</string>
     <string name="tunnel_bg_dont_show">Do not show again</string>
     <string name="tunnel_bg_understand">Got it</string>
     <string name="tunnel_bg_open_settings">Open battery settings</string>

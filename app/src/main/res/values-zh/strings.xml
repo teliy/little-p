@@ -88,15 +88,7 @@
 
     <!-- MIUI / background stability dialog -->
     <string name="tunnel_bg_title">保持 Little P 在后台运行</string>
-    <string name="tunnel_bg_msg">
-Little P 使用前台服务（持久通知）以防止被系统杀死。但在小米 / MIUI 上系统仍然非常激进——要使 VPN 通道在锁屏后保持稳定，请按以下步骤设置：
-
-1) 设置 → 电池 → Little P → 选择“无限制”
-2) 设置 → 电池 → 应用启动 → 启用 Little P（自启动）
-3) 在最近使用的应用列表中找到 Little P，点击锁定图标（锁定）
-
-不这样做，MIUI 可能会在屏幕关闭几分钟后杀死通道，导致网站无法加载。
-    </string>
+    <string name="tunnel_bg_msg">Little P 使用前台服务（持久通知）防止被系统杀死。但在小米 / MIUI 上系统仍然很激进——要使 VPN 通道在锁屏后保持稳定，请设置：1) 设置 → 电池 → Little P → “无限制”；2) 设置 → 电池 → 应用启动 → 启用 Little P；3) 在最近使用的应用中找到 Little P，点击锁定图标。否则 MIUI 可能会在屏幕关闭几分钟后杀死通道。</string>
     <string name="tunnel_bg_dont_show">不再显示</string>
     <string name="tunnel_bg_understand">知道了</string>
     <string name="tunnel_bg_open_settings">打开电池设置</string>
