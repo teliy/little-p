@@ -302,7 +302,7 @@ class MainActivity : AppCompatActivity() {
             checks.add(getString(R.string.tunnel_bg_dont_show))
         }
 
-        builder.setItems(checks.toTypedArray()) { _, which ->
+        builder.setItems(checks.toTypedArray() as Array<CharSequence>) { _, which ->
             val choice = checks[which]
             when {
                 choice == getString(R.string.tunnel_bg_open_settings) -> {
