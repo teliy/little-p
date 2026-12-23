@@ -303,7 +303,7 @@ class MainActivity : AppCompatActivity() {
                     .putBoolean("tunnel_bg_opened_settings", true)
                     .putBoolean("tunnel_bg_shown", true)
                     .apply()
-                val intent = Intent(Settings.ACTION_APP_DETAILS_SETTINGS)
+                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
                     .setData(Uri.parse("package:${packageName}"))
                 startActivity(intent)
             }
