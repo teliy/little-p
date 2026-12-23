@@ -10,6 +10,21 @@ little-t tor (демон, без Tor Browser) с мостами **Snowflake**, *
 
 > Название — шутка-параллель: «little-t tor» → «little-p» (proxy).
 
+## ⬇️ Скачать
+
+Последняя версия: **[little-p-1.1.35-debug.apk](https://github.com/teliy/little-p/releases/latest/download/little-p-1.1.35-debug.apk)** (~144 MB, отладочная сборка) или  
+[**little-p-1.1.35-release.apk**](https://github.com/teliy/little-p/releases/latest/download/little-p-1.1.35-release.apk) (~131 MB, релизная) — на странице [Releases → latest](https://github.com/teliy/little-p/releases/latest).
+
+Установка на телефон через ADB (не удаляет данные):
+
+```
+C:\tools\adb.exe -s f6eyc6xoeyoztslr install -r little-p-1.1.35-debug.apk
+```
+
+Также можно просто открыть ссылку выше в браузере на телефоне — Android предложит установить APK (первый раз нужно разрешить установку из этого источника).
+
+Приложение само проверяет обновления при запуске (кнопка «Обновления»).
+
 - Минимальная версия: **Android 9 (API 28)**, целевая — Android 14
 - Платформы: **телефон и Android TV** (навигация с пульта D-pad поддерживается)
 - Языки интерфейса: **Русский / English / 中文** — выбираются автоматически по
